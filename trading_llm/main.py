@@ -77,9 +77,14 @@ def main():
     parser.add_argument("symbol", nargs="?", default="RELIANCE", help="NSE/BSE trading symbol")
     parser.add_argument("--exchange", default="NSE", help="Exchange (NSE/BSE/NFO/MCX)")
     parser.add_argument("--demo", action="store_true", help="Run in offline demo mode (no Kite needed)")
+    parser.add_argument("--login", action="store_true", help="Force a fresh Kite login and refresh the access token")
     args = parser.parse_args()
 
     try:
+        if args.login:
+            from kite_auth import login_and_get_access_token
+            login_and_get_access_token()
+            return
         if args.demo:
             run_demo(args.symbol)
         else:

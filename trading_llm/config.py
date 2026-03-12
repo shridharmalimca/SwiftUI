@@ -1,7 +1,11 @@
 # Zerodha Kite API credentials
 # Generate from: https://developers.kite.trade/
 KITE_API_KEY = "your_api_key_here"
-KITE_ACCESS_TOKEN = "your_access_token_here"
+KITE_API_SECRET = "your_api_secret_here"
+
+# Access token is obtained after login (see kite_auth.py).
+# Leave empty ("") to trigger the interactive login flow automatically.
+KITE_ACCESS_TOKEN = ""
 
 # Ollama settings
 OLLAMA_HOST = "http://localhost:11434"

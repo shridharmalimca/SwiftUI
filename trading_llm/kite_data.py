@@ -10,11 +10,12 @@ from typing import Optional
 from kiteconnect import KiteConnect
 
 import config
+from kite_auth import get_access_token
 
 
 def get_kite_client() -> KiteConnect:
     kite = KiteConnect(api_key=config.KITE_API_KEY)
-    kite.set_access_token(config.KITE_ACCESS_TOKEN)
+    kite.set_access_token(get_access_token())
     return kite
 
 

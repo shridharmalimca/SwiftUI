@@ -1,0 +1,13 @@
+# Zerodha Kite API credentials
+# Generate from: https://developers.kite.trade/
+KITE_API_KEY = "your_api_key_here"
+KITE_ACCESS_TOKEN = "your_access_token_here"
+
+# Ollama settings
+OLLAMA_HOST = "http://localhost:11434"
+OLLAMA_MODEL = "llama3"
+
+# Trading settings
+DEFAULT_EXCHANGE = "NSE"          # NSE | BSE | NFO | MCX
+CANDLE_INTERVAL = "day"           # minute | 3minute | 5minute | 15minute | 30minute | 60minute | day
+LOOKBACK_DAYS = 2                 # days of historical data to fetch (need prev day OHLC)

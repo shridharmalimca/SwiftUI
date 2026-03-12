@@ -1,98 +1,57 @@
 """
-Zerodha Kite Connect headless authentication.
+Zerodha Kite Connect authentication.
 
-Logs in programmatically (no browser needed) using:
-  - API key + API secret   → from config.py
-  - Zerodha user ID + password + TOTP secret → from config.py
+Flow (runs only once per day):
+  1. Opens the Kite login page in your browser.
+  2. You log in; Zerodha redirects to a URL containing a request_token.
+  3. Paste that redirect URL (or just the token) back here.
+  4. The app exchanges it for an access_token and saves it to .kite_token.
 
-Flow:
-  1. POST /api/login      → get request_id
-  2. POST /api/twofa      → get request_token via redirect URL
-  3. generate_session()   → exchange for access_token
-  4. Cache token in .kite_token for reuse throughout the day
-
-The access_token Zerodha issues is valid until midnight IST.
+On every subsequent run the cached token is reused automatically.
 Run `python kite_auth.py` to force a fresh login at any time.
 """
 
 import os
-import re
+import webbrowser
 
-import pyotp
-import requests
 from kiteconnect import KiteConnect
 
 import config
 
 _TOKEN_FILE = os.path.join(os.path.dirname(__file__), ".kite_token")
 
-_LOGIN_URL  = "https://kite.zerodha.com/api/login"
-_TWOFA_URL  = "https://kite.zerodha.com/api/twofa"
-
-
-def _fetch_request_token() -> str:
-    """
-    Perform headless login and return the request_token Zerodha
-    embeds in the redirect URL after successful 2FA.
-    """
-    session = requests.Session()
-    session.headers.update({"X-Kite-Version": "3"})
-
-    # Step 1 — password login
-    resp = session.post(
-        _LOGIN_URL,
-        data={"user_id": config.KITE_USER_ID, "password": config.KITE_PASSWORD},
-    )
-    resp.raise_for_status()
-    body = resp.json()
-    if body.get("status") != "success":
-        raise RuntimeError(f"Kite login failed: {body.get('message', body)}")
-
-    request_id = body["data"]["request_id"]
-
-    # Step 2 — TOTP 2FA
-    totp = pyotp.TOTP(config.KITE_TOTP_SECRET).now()
-    resp = session.post(
-        _TWOFA_URL,
-        data={
-            "user_id":    config.KITE_USER_ID,
-            "request_id": request_id,
-            "twofa_value": totp,
-            "twofa_type": "totp",
-        },
-        allow_redirects=False,
-    )
-
-    # Zerodha returns a 302 redirect whose Location contains request_token
-    location = resp.headers.get("Location", "")
-    match = re.search(r"request_token=([^&]+)", location)
-    if not match:
-        # Some versions return it in the JSON body instead
-        body2 = resp.json() if resp.content else {}
-        token = (body2.get("data") or {}).get("request_token")
-        if not token:
-            raise RuntimeError(
-                f"Could not extract request_token from 2FA response.\n"
-                f"Status: {resp.status_code}  Location: {location}"
-            )
-        return token
-
-    return match.group(1)
-
 
 def login_and_get_access_token() -> str:
-    """Full headless login → returns and caches the access_token."""
-    print("Logging in to Zerodha Kite (headless)...")
-    request_token = _fetch_request_token()
-
+    """Open login page → user pastes redirect URL → return & cache access_token."""
     kite = KiteConnect(api_key=config.KITE_API_KEY)
+    login_url = kite.login_url()
+
+    print("\n" + "=" * 60)
+    print("  Kite Connect — Login Required")
+    print("=" * 60)
+    print(f"\n  Opening:\n  {login_url}\n")
+    webbrowser.open(login_url)
+
+    print("  After logging in, Zerodha redirects you to a URL like:")
+    print("  https://127.0.0.1/?request_token=XXXXXXXX&action=login&status=success")
+    print()
+
+    raw = input("  Paste the full redirect URL (or just the request_token): ").strip()
+
+    request_token = (
+        raw.split("request_token=")[1].split("&")[0]
+        if "request_token=" in raw
+        else raw
+    )
+
     data = kite.generate_session(request_token, api_secret=config.KITE_API_SECRET)
     access_token: str = data["access_token"]
 
     with open(_TOKEN_FILE, "w") as f:
         f.write(access_token)
 
-    print(f"✅  Logged in. Access token cached in {_TOKEN_FILE}")
+    print(f"\n  ✅  Access token saved to {_TOKEN_FILE}")
+    print("=" * 60 + "\n")
     return access_token
 
 
@@ -101,7 +60,7 @@ def get_access_token() -> str:
     Returns a valid access token using this priority:
       1. config.KITE_ACCESS_TOKEN  (hard-coded override)
       2. .kite_token cache file     (reused within the same day)
-      3. Full headless login         (fetches a fresh token)
+      3. Interactive browser login   (fetches a fresh token)
     """
     if config.KITE_ACCESS_TOKEN:
         return config.KITE_ACCESS_TOKEN

@@ -57,9 +57,9 @@ class LevelsModel {
         symbol:  j['symbol'] ?? '',
         expiry:  j['expiry'] ?? '',
         levels:  Map<String, double>.from(
-            (j['levels'] as Map? ?? {}).map((k, v) => MapEntry(k.toString(), (v as num).toDouble()))),
+            (j['levels'] as Map? ?? {}).map((k, v) => MapEntry(k.toString(), v is num ? v.toDouble() : double.tryParse(v.toString()) ?? 0.0))),
         prevDay: Map<String, double>.from(
-            (j['prev_day'] as Map? ?? {}).map((k, v) => MapEntry(k.toString(), (v as num).toDouble()))),
+            (j['prev_day'] as Map? ?? {}).map((k, v) => MapEntry(k.toString(), v is num ? v.toDouble() : double.tryParse(v.toString()) ?? 0.0))),
       );
 }
 

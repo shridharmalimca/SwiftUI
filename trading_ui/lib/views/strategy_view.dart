@@ -211,11 +211,9 @@ class _StrategyViewState extends State<StrategyView> {
         // Rows
         Expanded(
           child: ListView.builder(
-            reverse: true,  // newest at top
             itemCount: vm.candles.length,
             itemBuilder: (_, i) {
-              final idx = vm.candles.length - 1 - i;
-              return _candleRow(vm.candles[idx]);
+              return _candleRow(vm.candles[vm.candles.length - 1 - i]);
             },
           ),
         ),

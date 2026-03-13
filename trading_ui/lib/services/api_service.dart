@@ -70,10 +70,16 @@ class ApiService {
     return _parse(r);
   }
 
-  Future<void> recordOutcome(int signalId, String result, {double? pnlPoints}) async {
+  Future<void> recordOutcome(int signalId, String result, {double? pnlPoints, String? notes}) async {
     await http.post(Uri.parse('$_base/signals/$signalId/outcome'),
         headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'result': result, 'pnl_points': pnlPoints}));
+        body: jsonEncode({'result': result, 'pnl_points': pnlPoints, 'notes': notes}));
+  }
+
+  Future<void> updateOutcome(int signalId, String result, {double? pnlPoints, String? notes}) async {
+    await http.put(Uri.parse('$_base/signals/$signalId/outcome'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'result': result, 'pnl_points': pnlPoints, 'notes': notes}));
   }
 
   // ── Model Config ──────────────────────────────────────────────────────────────

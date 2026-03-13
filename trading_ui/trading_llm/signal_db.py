@@ -125,6 +125,35 @@ def record_outcome(signal_id: int, result: str, pnl_points: Optional[float] = No
     print(f"✅  Outcome recorded for signal #{signal_id}: {result}")
 
 
+def update_outcome(signal_id: int, result: str, pnl_points: Optional[float] = None, notes: Optional[str] = None) -> None:
+    """Update an existing outcome for a signal (re-mark, change PnL, add notes)."""
+    init_db()
+    valid = {"hit_target", "hit_stop", "expired", "partial_target"}
+    if result not in valid:
+        raise ValueError(f"result must be one of: {valid}")
+    conn = _get_conn()
+    existing = conn.execute("SELECT id FROM outcomes WHERE signal_id = ?", (signal_id,)).fetchone()
+    if existing:
+        updates = ["result = ?", "recorded_at = ?"]
+        params: list = [result, datetime.now().isoformat()]
+        if pnl_points is not None:
+            updates.append("pnl_points = ?")
+            params.append(pnl_points)
+        if notes is not None:
+            updates.append("notes = ?")
+            params.append(notes)
+        params.append(existing["id"])
+        conn.execute(f"UPDATE outcomes SET {', '.join(updates)} WHERE id = ?", params)
+    else:
+        conn.execute("""
+            INSERT INTO outcomes (signal_id, recorded_at, result, pnl_points, notes)
+            VALUES (?, ?, ?, ?, ?)
+        """, (signal_id, datetime.now().isoformat(), result, pnl_points, notes or ""))
+    conn.commit()
+    conn.close()
+    print(f"✅  Outcome updated for signal #{signal_id}: {result}")
+
+
 # ── Level 2: Few-Shot Retrieval ─────────────────────────────────────────────
 
 def retrieve_similar_setups(zone: str, symbol: str, limit: int = 5) -> list[dict]:

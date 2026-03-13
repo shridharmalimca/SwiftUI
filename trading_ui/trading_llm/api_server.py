@@ -84,6 +84,7 @@ class CompleteLogin(BaseModel):
 class OutcomeRequest(BaseModel):
     result: str        # hit_target | hit_stop | expired | partial_target
     pnl_points: Optional[float] = None
+    notes: Optional[str] = None
 
 class StrategyConfig(BaseModel):
     symbol: str = "NIFTY"
@@ -353,7 +354,7 @@ def signals_history():
         SELECT s.id, s.timestamp, s.symbol, s.exchange, s.ltp, s.zone,
                s.signal, s.strategy, s.entry, s.target, s.stop_loss,
                s.risk_reward, s.reasoning,
-               o.result, o.pnl_points
+               o.result, o.pnl_points, o.notes
         FROM signals s
         LEFT JOIN outcomes o ON o.signal_id = s.id
         ORDER BY s.timestamp DESC LIMIT 100
@@ -365,8 +366,18 @@ def signals_history():
 @app.post("/signals/{signal_id}/outcome")
 def record_outcome(signal_id: int, body: OutcomeRequest):
     try:
-        signal_db.record_outcome(signal_id, body.result, body.pnl_points)
+        signal_db.record_outcome(signal_id, body.result, body.pnl_points, body.notes or "")
         return {"status": "recorded"}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.put("/signals/{signal_id}/outcome")
+def update_outcome(signal_id: int, body: OutcomeRequest):
+    """Update an existing outcome (re-mark, change PnL, add notes)."""
+    try:
+        signal_db.update_outcome(signal_id, body.result, body.pnl_points, body.notes)
+        return {"status": "updated"}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 

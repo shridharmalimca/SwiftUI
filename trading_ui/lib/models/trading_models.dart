@@ -80,6 +80,7 @@ class SignalHistoryItem {
   final String reasoning;
   final String? result;
   final double? pnlPoints;
+  final String? notes;
 
   const SignalHistoryItem({
     required this.id,
@@ -95,6 +96,7 @@ class SignalHistoryItem {
     this.reasoning = '',
     this.result,
     this.pnlPoints,
+    this.notes,
   });
 
   factory SignalHistoryItem.fromJson(Map<String, dynamic> j) => SignalHistoryItem(
@@ -111,5 +113,6 @@ class SignalHistoryItem {
         reasoning: j['reasoning'] ?? '',
         result:    j['result'],
         pnlPoints: j['pnl_points'] != null ? (j['pnl_points'] as num).toDouble() : null,
+        notes:     j['notes'],
       );
 }

@@ -46,13 +46,22 @@ class SignalsViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> recordOutcome(int signalId, String result, {double? pnlPoints}) async {
+  Future<void> recordOutcome(int signalId, String result, {double? pnlPoints, String? notes}) async {
     try {
-      await _api.recordOutcome(signalId, result, pnlPoints: pnlPoints);
-      // Reload to reflect change
+      await _api.recordOutcome(signalId, result, pnlPoints: pnlPoints, notes: notes);
       await loadSignals();
     } catch (e) {
       _error = 'Failed to record outcome: $e';
+      notifyListeners();
+    }
+  }
+
+  Future<void> updateOutcome(int signalId, String result, {double? pnlPoints, String? notes}) async {
+    try {
+      await _api.updateOutcome(signalId, result, pnlPoints: pnlPoints, notes: notes);
+      await loadSignals();
+    } catch (e) {
+      _error = 'Failed to update outcome: $e';
       notifyListeners();
     }
   }

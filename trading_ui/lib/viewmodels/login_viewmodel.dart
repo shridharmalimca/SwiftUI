@@ -3,12 +3,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/auth_state.dart';
 import '../services/api_service.dart';
 import '../services/backend_service.dart';
+import 'model_viewmodel.dart';
 
 enum LoginStep { credentials, requestToken, loggedIn }
 
 class LoginViewModel extends ChangeNotifier {
   final ApiService _api;
   final BackendService _backend;
+  final ModelViewModel? _modelVm;
 
   AuthState _auth = const AuthState();
   LoginStep _step = LoginStep.credentials;
@@ -22,7 +24,8 @@ class LoginViewModel extends ChangeNotifier {
   bool       get loading      => _loading;
   bool       get backendReady => _backendReady;
 
-  LoginViewModel(this._api, this._backend) {
+  LoginViewModel(this._api, this._backend, {ModelViewModel? modelVm})
+      : _modelVm = modelVm {
     _init();
   }
 
@@ -36,6 +39,8 @@ class LoginViewModel extends ChangeNotifier {
       _setLoading(false);
       return;
     }
+    // Backend is up — trigger model config load
+    _modelVm?.loadConfig();
     // Load saved credentials from backend config
     try {
       final creds = await _api.getCredentials();

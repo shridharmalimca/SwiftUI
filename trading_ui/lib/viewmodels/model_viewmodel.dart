@@ -8,23 +8,25 @@ class ModelViewModel extends ChangeNotifier {
   String _ollamaModel = '';
   String _message     = '';
   bool   _loading     = false;
+  bool   _loaded      = false;
 
   String get ollamaHost  => _ollamaHost;
   String get ollamaModel => _ollamaModel;
   String get message     => _message;
   bool   get loading     => _loading;
 
-  ModelViewModel(this._api) {
-    _loadConfig();
-  }
+  ModelViewModel(this._api);
 
-  Future<void> _loadConfig() async {
+  /// Call after backend is confirmed ready
+  Future<void> loadConfig() async {
+    if (_loaded) return;
     _loading = true;
     notifyListeners();
     try {
       final data = await _api.getModelConfig();
       _ollamaHost  = data['ollama_host'] ?? '';
       _ollamaModel = data['ollama_model'] ?? '';
+      _loaded = true;
     } catch (e) {
       _message = 'Failed to load config: $e';
     }

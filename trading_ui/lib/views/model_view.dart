@@ -20,10 +20,16 @@ class _ModelViewState extends State<ModelView> {
     _hostCtrl.text  = vm.ollamaHost;
     _modelCtrl.text = vm.ollamaModel;
     vm.addListener(_syncFields);
+    // Load config on first display (backend should be ready by now)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      context.read<ModelViewModel>().loadConfig();
+    });
   }
 
   void _syncFields() {
+    if (!mounted) return;
     final vm = context.read<ModelViewModel>();
+    if (vm.loading) return;
     if (_hostCtrl.text.isEmpty && vm.ollamaHost.isNotEmpty) {
       _hostCtrl.text = vm.ollamaHost;
     }

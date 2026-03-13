@@ -22,15 +22,15 @@ class TradingApp extends StatelessWidget {
     final apiService     = ApiService();
     final backendService = BackendService();
     final wsService      = WebSocketService();
+    final modelVm        = ModelViewModel(apiService);
 
     return MultiProvider(
       providers: [
         ChangeNotifierProvider(
-            create: (_) => LoginViewModel(apiService, backendService)),
+            create: (_) => LoginViewModel(apiService, backendService, modelVm: modelVm)),
         ChangeNotifierProvider(
             create: (_) => StrategyViewModel(apiService, wsService)),
-        ChangeNotifierProvider(
-            create: (_) => ModelViewModel(apiService)),
+        ChangeNotifierProvider.value(value: modelVm),
       ],
       child: MaterialApp(
         title: 'Trading LLM',

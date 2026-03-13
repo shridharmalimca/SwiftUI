@@ -95,7 +95,7 @@ class StrategyConfig(BaseModel):
 
 def _kite():
     from kiteconnect import KiteConnect
-    k = KiteConnect(api_key=_state["api_key"])
+    k = KiteConnect(api_key=_state["api_key"], timeout=7)
     k.set_access_token(_state["access_token"])
     return k
 

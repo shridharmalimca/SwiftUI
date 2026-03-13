@@ -75,7 +75,8 @@ class ApiService {
   // ── Model Config ──────────────────────────────────────────────────────────────
 
   Future<Map<String, dynamic>> getModelConfig() async {
-    final r = await http.get(Uri.parse('$_base/model/config'));
+    final r = await http.get(Uri.parse('$_base/model/config'))
+        .timeout(const Duration(seconds: 5));
     return _parse(r);
   }
 

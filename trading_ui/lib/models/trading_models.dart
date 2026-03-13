@@ -10,6 +10,7 @@ class CandleModel {
   final String strategy;
   final String reason;
   final String trend;
+  final int? signalId;
 
   const CandleModel({
     required this.time,
@@ -23,6 +24,7 @@ class CandleModel {
     this.strategy = '',
     this.reason = '',
     this.trend = '—',
+    this.signalId,
   });
 
   factory CandleModel.fromJson(Map<String, dynamic> j) => CandleModel(
@@ -37,6 +39,7 @@ class CandleModel {
         strategy: j['strategy'] ?? '',
         reason:   j['reason'] ?? '',
         trend:    j['trend'] ?? '—',
+        signalId: j['signal_id'],
       );
 }
 

@@ -284,41 +284,82 @@ class _StrategyViewState extends State<StrategyView> {
 
   // ── Expanded Candle Detail ────────────────────────────────────────────────
 
-  Widget _buildCandleDetail(CandleModel c) => Container(
-        color: const Color(0xFF0F0F23),
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(children: [
-              const Text('Zone: ', style: TextStyle(color: Colors.white38, fontSize: 11)),
-              _zoneBadge(c.zone),
-              const SizedBox(width: 16),
-              const Text('Signal: ', style: TextStyle(color: Colors.white38, fontSize: 11)),
-              Text(c.signal,
-                  style: TextStyle(color: _signalColor(c.signal), fontSize: 12,
-                      fontWeight: FontWeight.bold)),
-              const SizedBox(width: 16),
-              const Text('Strategy: ', style: TextStyle(color: Colors.white38, fontSize: 11)),
-              Text(c.strategy, style: const TextStyle(color: Colors.white70, fontSize: 12)),
-            ]),
+  Widget _buildCandleDetail(CandleModel c) {
+    final vm = context.read<StrategyViewModel>();
+    return Container(
+      color: const Color(0xFF0F0F23),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            const Text('Zone: ', style: TextStyle(color: Colors.white38, fontSize: 11)),
+            _zoneBadge(c.zone),
+            const SizedBox(width: 16),
+            const Text('Signal: ', style: TextStyle(color: Colors.white38, fontSize: 11)),
+            Text(c.signal,
+                style: TextStyle(color: _signalColor(c.signal), fontSize: 12,
+                    fontWeight: FontWeight.bold)),
+            const SizedBox(width: 16),
+            const Text('Strategy: ', style: TextStyle(color: Colors.white38, fontSize: 11)),
+            Text(c.strategy, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          ]),
+          const SizedBox(height: 8),
+          const Text('📋 Signal Condition',
+              style: TextStyle(color: Color(0xFF387ADF), fontSize: 11, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 4),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1A1A2E),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: const Color(0xFF2D3561).withOpacity(0.5)),
+            ),
+            child: SelectableText(c.reason,
+                style: const TextStyle(color: Colors.white60, fontSize: 12, height: 1.4)),
+          ),
+          if (c.signal == 'BUY' || c.signal == 'SELL') ...[
             const SizedBox(height: 8),
-            const Text('📋 Signal Condition',
+            const Text('📝 Mark Outcome',
                 style: TextStyle(color: Color(0xFF387ADF), fontSize: 11, fontWeight: FontWeight.bold)),
             const SizedBox(height: 4),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: const Color(0xFF1A1A2E),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: const Color(0xFF2D3561).withOpacity(0.5)),
-              ),
-              child: SelectableText(c.reason,
-                  style: const TextStyle(color: Colors.white60, fontSize: 12, height: 1.4)),
-            ),
+            Row(children: [
+              _outcomeBtn('✓ Hit Target', const Color(0xFF00C897), () {
+                if (c.signalId != null) vm.recordOutcome(c.signalId!, 'hit_target');
+              }),
+              const SizedBox(width: 8),
+              _outcomeBtn('✗ Hit Stop', const Color(0xFFFF5252), () {
+                if (c.signalId != null) vm.recordOutcome(c.signalId!, 'hit_stop');
+              }),
+              const SizedBox(width: 8),
+              _outcomeBtn('⏱ Expired', Colors.orange, () {
+                if (c.signalId != null) vm.recordOutcome(c.signalId!, 'expired');
+              }),
+              if (c.signalId == null) ...[
+                const SizedBox(width: 12),
+                const Text('(rule-based signal, not logged to DB)',
+                    style: TextStyle(color: Colors.white24, fontSize: 10)),
+              ],
+            ]),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _outcomeBtn(String label, Color color, VoidCallback onTap) =>
+      OutlinedButton(
+        onPressed: onTap,
+        style: OutlinedButton.styleFrom(
+          foregroundColor: color,
+          side: BorderSide(color: color.withOpacity(0.5)),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          minimumSize: Size.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
         ),
+        child: Text(label, style: const TextStyle(fontSize: 11)),
       );
 
   Widget _tableRow({required List<String> cells, bool header = false}) => Container(

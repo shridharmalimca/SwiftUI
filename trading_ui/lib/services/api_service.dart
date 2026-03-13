@@ -12,10 +12,12 @@ class ApiService {
     return _parse(r);
   }
 
-  Future<Map<String, dynamic>> saveCredentials(String apiKey, String secret) async {
+  Future<Map<String, dynamic>> saveCredentials(String apiKey, String secret, {String? accessToken}) async {
+    final body = {'api_key': apiKey, 'api_secret': secret};
+    if (accessToken != null) body['access_token'] = accessToken;
     final r = await http.post(Uri.parse('$_base/auth/credentials'),
         headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'api_key': apiKey, 'api_secret': secret}));
+        body: jsonEncode(body));
     return _parse(r);
   }
 

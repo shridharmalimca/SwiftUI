@@ -39,15 +39,18 @@ class LoginViewModel extends ChangeNotifier {
     // Load saved credentials from backend config
     try {
       final creds = await _api.getCredentials();
-      final key    = creds['api_key'] ?? '';
-      final secret = creds['api_secret'] ?? '';
-      _auth = _auth.copyWith(apiKey: key, apiSecret: secret);
+      _auth = _auth.copyWith(
+        apiKey:      creds['api_key'] ?? '',
+        apiSecret:   creds['api_secret'] ?? '',
+        accessToken: creds['access_token'] ?? '',
+      );
     } catch (_) {
       // Fallback to SharedPreferences
       final prefs = await SharedPreferences.getInstance();
-      final key    = prefs.getString('api_key') ?? '';
-      final secret = prefs.getString('api_secret') ?? '';
-      _auth = _auth.copyWith(apiKey: key, apiSecret: secret);
+      _auth = _auth.copyWith(
+        apiKey:    prefs.getString('api_key') ?? '',
+        apiSecret: prefs.getString('api_secret') ?? '',
+      );
     }
 
     // Check if already logged in
@@ -61,15 +64,18 @@ class LoginViewModel extends ChangeNotifier {
     _setLoading(false);
   }
 
-  Future<void> saveCredentials(String apiKey, String secret) async {
+  Future<void> saveCredentials(String apiKey, String secret, {String? accessToken}) async {
     _setLoading(true);
     _clearError();
     try {
-      await _api.saveCredentials(apiKey, secret);
+      await _api.saveCredentials(apiKey, secret, accessToken: accessToken);
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('api_key', apiKey);
       await prefs.setString('api_secret', secret);
       _auth = _auth.copyWith(apiKey: apiKey, apiSecret: secret);
+      if (accessToken != null) {
+        _auth = _auth.copyWith(accessToken: accessToken);
+      }
       _setInfo('Credentials saved.');
     } catch (e) {
       _setError(e.toString());

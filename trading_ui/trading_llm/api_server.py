@@ -76,6 +76,7 @@ if os.path.exists(_TOKEN_FILE):
 class Credentials(BaseModel):
     api_key: str
     api_secret: str
+    access_token: Optional[str] = None
 
 class CompleteLogin(BaseModel):
     request_token: str
@@ -126,22 +127,33 @@ def health():
 
 @app.get("/auth/credentials")
 def get_credentials():
-    return {"api_key": _state["api_key"], "api_secret": _state["api_secret"]}
+    return {
+        "api_key": _state["api_key"],
+        "api_secret": _state["api_secret"],
+        "access_token": _state["access_token"],
+    }
 
 
 @app.post("/auth/credentials")
 def save_credentials(creds: Credentials):
     _state["api_key"] = creds.api_key
     _state["api_secret"] = creds.api_secret
+    if creds.access_token is not None:
+        _state["access_token"] = creds.access_token
+        _state["logged_in"] = bool(creds.access_token)
+        with open(_TOKEN_FILE, "w") as f:
+            f.write(creds.access_token)
     # Persist to config.py
     cfg_path = os.path.join(os.path.dirname(__file__), "config.py")
     lines = open(cfg_path).readlines()
     with open(cfg_path, "w") as f:
         for line in lines:
-            if line.startswith("KITE_API_KEY"):
-                f.write('KITE_API_KEY    = "%s"\n' % creds.api_key)
-            elif line.startswith("KITE_API_SECRET"):
+            if line.split("=")[0].strip() == "KITE_API_KEY":
+                f.write('KITE_API_KEY = "%s"\n' % creds.api_key)
+            elif line.split("=")[0].strip() == "KITE_API_SECRET":
                 f.write('KITE_API_SECRET = "%s"\n' % creds.api_secret)
+            elif line.split("=")[0].strip() == "KITE_ACCESS_TOKEN" and creds.access_token is not None:
+                f.write('KITE_ACCESS_TOKEN = "%s"\n' % creds.access_token)
             else:
                 f.write(line)
     return {"status": "saved"}
@@ -218,9 +230,9 @@ def save_model_config(body: ModelConfig):
     lines = open(cfg_path).readlines()
     with open(cfg_path, "w") as f:
         for line in lines:
-            if line.startswith("OLLAMA_HOST"):
+            if line.split("=")[0].strip() == "OLLAMA_HOST":
                 f.write('OLLAMA_HOST = "%s"\n' % body.ollama_host)
-            elif line.startswith("OLLAMA_MODEL"):
+            elif line.split("=")[0].strip() == "OLLAMA_MODEL":
                 f.write('OLLAMA_MODEL = "%s"\n' % body.ollama_model)
             else:
                 f.write(line)

@@ -12,27 +12,28 @@ class LoginView extends StatefulWidget {
 class _LoginViewState extends State<LoginView> {
   final _apiKeyCtrl    = TextEditingController();
   final _secretCtrl    = TextEditingController();
+  final _tokenCtrl     = TextEditingController();
   final _reqTokenCtrl  = TextEditingController();
   bool _secretVisible  = false;
+  bool _tokenVisible   = false;
+  bool _initialSynced  = false;
 
   @override
   void initState() {
     super.initState();
     final vm = context.read<LoginViewModel>();
-    _apiKeyCtrl.text = vm.auth.apiKey;
-    _secretCtrl.text = vm.auth.apiSecret;
-    // Re-sync fields once backend credentials are loaded
     vm.addListener(_syncFromViewModel);
   }
 
   void _syncFromViewModel() {
+    if (_initialSynced) return;
     final vm = context.read<LoginViewModel>();
-    if (_apiKeyCtrl.text.isEmpty && vm.auth.apiKey.isNotEmpty) {
-      _apiKeyCtrl.text = vm.auth.apiKey;
-    }
-    if (_secretCtrl.text.isEmpty && vm.auth.apiSecret.isNotEmpty) {
-      _secretCtrl.text = vm.auth.apiSecret;
-    }
+    if (vm.loading) return;
+    // One-time sync when backend finishes loading credentials
+    _initialSynced = true;
+    _apiKeyCtrl.text = vm.auth.apiKey;
+    _secretCtrl.text = vm.auth.apiSecret;
+    _tokenCtrl.text  = vm.auth.accessToken;
   }
 
   @override
@@ -40,6 +41,7 @@ class _LoginViewState extends State<LoginView> {
     context.read<LoginViewModel>().removeListener(_syncFromViewModel);
     _apiKeyCtrl.dispose();
     _secretCtrl.dispose();
+    _tokenCtrl.dispose();
     _reqTokenCtrl.dispose();
     super.dispose();
   }
@@ -82,13 +84,24 @@ class _LoginViewState extends State<LoginView> {
                               color: Colors.white54, size: 20),
                           onPressed: () => setState(() => _secretVisible = !_secretVisible),
                         )),
+                    const SizedBox(height: 16),
+                    _buildLabel('Access Token'),
+                    _buildInput(_tokenCtrl, 'Auto-filled after login or paste manually',
+                        obscure: !_tokenVisible,
+                        suffix: IconButton(
+                          icon: Icon(_tokenVisible ? Icons.visibility_off : Icons.visibility,
+                              color: Colors.white54, size: 20),
+                          onPressed: () => setState(() => _tokenVisible = !_tokenVisible),
+                        )),
                     const SizedBox(height: 20),
                     _buildButton(
                       label: 'Save Credentials',
                       icon: Icons.save_outlined,
                       color: const Color(0xFF2D5BE3),
                       onTap: vm.loading ? null : () => vm.saveCredentials(
-                          _apiKeyCtrl.text.trim(), _secretCtrl.text.trim()),
+                          _apiKeyCtrl.text.trim(), _secretCtrl.text.trim(),
+                          accessToken: _tokenCtrl.text.trim().isEmpty
+                              ? null : _tokenCtrl.text.trim()),
                     ),
                   ]),
                   const SizedBox(height: 16),

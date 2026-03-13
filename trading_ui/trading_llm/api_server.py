@@ -1,0 +1,484 @@
+"""
+FastAPI Backend Server for Trading LLM App
+
+Endpoints:
+  GET  /                        — health check
+  POST /auth/credentials        — save API key + secret
+  POST /auth/login              — open Kite login browser
+  POST /auth/complete           — exchange request_token → access_token
+  GET  /auth/status             — current login state
+  POST /auth/logout             — clear token
+  GET  /levels/{symbol}         — Camarilla levels for symbol
+  GET  /candles/{symbol}        — today's candles + signals
+  GET  /signals/history         — past signals + outcomes
+  POST /signals/{id}/outcome    — record outcome for a signal
+  WS   /ws/live/{symbol}        — live tick + candle-close events
+
+Start:
+  python3 api_server.py
+  (auto-started by Flutter app via subprocess)
+"""
+
+import asyncio
+import datetime
+import json
+import os
+import subprocess
+import sys
+import threading
+import webbrowser
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import Optional
+from urllib.parse import parse_qs, urlparse
+
+import uvicorn
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+# Add trading_llm to path
+sys.path.insert(0, os.path.dirname(__file__))
+import camarilla
+import config
+import signal_db
+from kite_data import get_kite_client, get_near_month_futures, get_prev_day_ohlc
+
+app = FastAPI(title="Trading LLM API", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# ── In-memory state ───────────────────────────────────────────────────────────
+_state = {
+    "api_key": config.KITE_API_KEY,
+    "api_secret": config.KITE_API_SECRET,
+    "access_token": "",
+    "user_name": "",
+    "logged_in": False,
+}
+_TOKEN_FILE = os.path.join(os.path.dirname(__file__), ".kite_token")
+_ws_clients: list[WebSocket] = []
+
+# Load token from file on startup
+if os.path.exists(_TOKEN_FILE):
+    tok = open(_TOKEN_FILE).read().strip()
+    if tok:
+        _state["access_token"] = tok
+        _state["logged_in"] = True
+
+
+# ── Pydantic models ───────────────────────────────────────────────────────────
+
+class Credentials(BaseModel):
+    api_key: str
+    api_secret: str
+
+class CompleteLogin(BaseModel):
+    request_token: str
+
+class OutcomeRequest(BaseModel):
+    result: str        # hit_target | hit_stop | expired | partial_target
+    pnl_points: Optional[float] = None
+
+class StrategyConfig(BaseModel):
+    symbol: str = "NIFTY"
+    exchange: str = "NFO"
+    interval: int = 15
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+def _kite():
+    from kiteconnect import KiteConnect
+    k = KiteConnect(api_key=_state["api_key"])
+    k.set_access_token(_state["access_token"])
+    return k
+
+
+def _require_auth():
+    if not _state["logged_in"] or not _state["access_token"]:
+        raise HTTPException(status_code=401, detail="Not authenticated. Please login first.")
+
+
+async def _broadcast(event: dict):
+    dead = []
+    for ws in _ws_clients:
+        try:
+            await ws.send_text(json.dumps(event))
+        except Exception:
+            dead.append(ws)
+    for ws in dead:
+        _ws_clients.remove(ws)
+
+
+# ── Routes ────────────────────────────────────────────────────────────────────
+
+@app.get("/")
+def health():
+    return {"status": "ok", "version": "1.0.0"}
+
+
+# ── Auth ──────────────────────────────────────────────────────────────────────
+
+@app.get("/auth/credentials")
+def get_credentials():
+    return {"api_key": _state["api_key"], "api_secret": _state["api_secret"]}
+
+
+@app.post("/auth/credentials")
+def save_credentials(creds: Credentials):
+    _state["api_key"] = creds.api_key
+    _state["api_secret"] = creds.api_secret
+    # Persist to config.py
+    cfg_path = os.path.join(os.path.dirname(__file__), "config.py")
+    lines = open(cfg_path).readlines()
+    with open(cfg_path, "w") as f:
+        for line in lines:
+            if line.startswith("KITE_API_KEY"):
+                f.write('KITE_API_KEY    = "%s"\n' % creds.api_key)
+            elif line.startswith("KITE_API_SECRET"):
+                f.write('KITE_API_SECRET = "%s"\n' % creds.api_secret)
+            else:
+                f.write(line)
+    return {"status": "saved"}
+
+
+@app.post("/auth/login")
+def open_login():
+    from kiteconnect import KiteConnect
+    k = KiteConnect(api_key=_state["api_key"])
+    url = k.login_url()
+    webbrowser.open(url)
+    return {"status": "browser_opened", "url": url}
+
+
+@app.post("/auth/complete")
+def complete_login(body: CompleteLogin):
+    from kiteconnect import KiteConnect
+    k = KiteConnect(api_key=_state["api_key"])
+    try:
+        data = k.generate_session(body.request_token, api_secret=_state["api_secret"])
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    token = data["access_token"]
+    profile = data.get("user_name", "") or data.get("user_id", "")
+    _state["access_token"] = token
+    _state["user_name"] = profile
+    _state["logged_in"] = True
+    with open(_TOKEN_FILE, "w") as f:
+        f.write(token)
+    return {"status": "logged_in", "user_name": profile, "access_token": token}
+
+
+@app.get("/auth/status")
+def auth_status():
+    if _state["logged_in"] and _state["access_token"]:
+        # Try to fetch profile to verify token is still valid
+        try:
+            k = _kite()
+            profile = k.profile()
+            _state["user_name"] = profile.get("user_name", "")
+            return {"logged_in": True, "user_name": _state["user_name"]}
+        except Exception:
+            _state["logged_in"] = False
+            _state["access_token"] = ""
+    return {"logged_in": False, "user_name": ""}
+
+
+@app.post("/auth/logout")
+def logout():
+    _state["logged_in"] = False
+    _state["access_token"] = ""
+    _state["user_name"] = ""
+    if os.path.exists(_TOKEN_FILE):
+        os.remove(_TOKEN_FILE)
+    return {"status": "logged_out"}
+
+
+# ── Model Config ──────────────────────────────────────────────────────────────
+
+class ModelConfig(BaseModel):
+    ollama_host: str
+    ollama_model: str
+
+@app.get("/model/config")
+def get_model_config():
+    return {"ollama_host": config.OLLAMA_HOST, "ollama_model": config.OLLAMA_MODEL}
+
+
+@app.post("/model/config")
+def save_model_config(body: ModelConfig):
+    config.OLLAMA_HOST = body.ollama_host
+    config.OLLAMA_MODEL = body.ollama_model
+    cfg_path = os.path.join(os.path.dirname(__file__), "config.py")
+    lines = open(cfg_path).readlines()
+    with open(cfg_path, "w") as f:
+        for line in lines:
+            if line.startswith("OLLAMA_HOST"):
+                f.write('OLLAMA_HOST = "%s"\n' % body.ollama_host)
+            elif line.startswith("OLLAMA_MODEL"):
+                f.write('OLLAMA_MODEL = "%s"\n' % body.ollama_model)
+            else:
+                f.write(line)
+    return {"status": "saved"}
+
+
+# ── Camarilla Levels ──────────────────────────────────────────────────────────
+
+@app.get("/levels/{symbol}")
+def get_levels(symbol: str, exchange: str = "NFO"):
+    _require_auth()
+    try:
+        kite = _kite()
+        if exchange.upper() == "NFO" and not any(c.isdigit() for c in symbol):
+            fut  = get_near_month_futures(kite, symbol)
+            tok  = fut["instrument_token"]
+            sym  = fut["tradingsymbol"]
+            exp  = str(fut["expiry"])
+        else:
+            from kite_data import get_instrument_token
+            sym  = symbol.upper()
+            tok  = get_instrument_token(kite, symbol, exchange)
+            exp  = ""
+        prev   = get_prev_day_ohlc(kite, tok)
+        lv     = camarilla.calculate(prev["high"], prev["low"], prev["close"])
+        return {
+            "symbol": sym,
+            "expiry": exp,
+            "prev_day": prev,
+            "levels": lv.as_dict(),
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ── Candles + Signals ─────────────────────────────────────────────────────────
+
+def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels) -> dict:
+    close = c.get("close", 0)
+    zone  = camarilla.signal_from_price(lv, close)
+    signal_map = {
+        "ABOVE_H7": ("BUY",  "BREAKOUT", "Close above H7 — extreme breakout"),
+        "H6_H7":    ("BUY",  "BREAKOUT", "Close H6->H7 — extended breakout"),
+        "H5_H6":    ("BUY",  "BREAKOUT", "Close H5->H6 — extended breakout"),
+        "H4_H5":    ("BUY",  "BREAKOUT", "Close above H4 (%.2f) — breakout confirmed" % lv.h4),
+        "H3_H4":    ("SELL", "REVERSAL", "Close near H3 (%.2f) — resistance reversal" % lv.h3),
+        "CENTRAL":  ("HOLD", "NEUTRAL",  "Inside CENTRAL zone (S3=%.2f to H3=%.2f)" % (lv.s3, lv.h3)),
+        "S4_S3":    ("BUY",  "REVERSAL", "Close near S3 (%.2f) — support reversal" % lv.s3),
+        "S5_S4":    ("SELL", "BREAKOUT", "Close below S4 (%.2f) — breakdown confirmed" % lv.s4),
+        "S6_S5":    ("SELL", "BREAKOUT", "Close S5->S6 — extended breakdown"),
+        "S7_S6":    ("SELL", "BREAKOUT", "Close S6->S7 — extended breakdown"),
+        "BELOW_S7": ("SELL", "BREAKOUT", "Close below S7 — extreme breakdown"),
+    }
+    sig, strat, reason = signal_map.get(zone, ("HOLD", "NEUTRAL", ""))
+    trend = "—"
+    return {**c, "zone": zone, "signal": sig, "strategy": strat, "reason": reason, "trend": trend}
+
+
+@app.get("/candles/{symbol}")
+def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15):
+    _require_auth()
+    try:
+        kite = _kite()
+        if exchange.upper() == "NFO" and not any(c.isdigit() for c in symbol):
+            fut  = get_near_month_futures(kite, symbol)
+            tok  = fut["instrument_token"]
+            sym  = fut["tradingsymbol"]
+        else:
+            from kite_data import get_instrument_token
+            sym  = symbol.upper()
+            tok  = get_instrument_token(kite, symbol, exchange)
+        prev    = get_prev_day_ohlc(kite, tok)
+        lv      = camarilla.calculate(prev["high"], prev["low"], prev["close"])
+        today   = datetime.date.today()
+        raw     = kite.historical_data(tok,
+                                       today.strftime("%Y-%m-%d"),
+                                       today.strftime("%Y-%m-%d"),
+                                       "%dminute" % interval)
+        candles = []
+        for c in raw:
+            candle = {
+                "time":   c["date"].strftime("%H:%M"),
+                "open":   c["open"],
+                "high":   c["high"],
+                "low":    c["low"],
+                "close":  c["close"],
+                "volume": c["volume"],
+            }
+            candles.append(_enrich_candle(candle, lv))
+
+        # Add trend field using last 3 closes
+        for i, c in enumerate(candles):
+            if i >= 2:
+                cl = [candles[j]["close"] for j in range(i-2, i+1)]
+                if cl[2] > cl[1] > cl[0]:
+                    c["trend"] = "UP"
+                elif cl[2] < cl[1] < cl[0]:
+                    c["trend"] = "DOWN"
+                else:
+                    c["trend"] = "FLAT"
+
+        return {"symbol": sym, "interval": interval, "candles": candles, "levels": lv.as_dict()}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ── Signal History ────────────────────────────────────────────────────────────
+
+@app.get("/signals/history")
+def signals_history():
+    signal_db.init_db()
+    import sqlite3
+    db = os.path.join(os.path.dirname(__file__), ".trading_signals.db")
+    conn = sqlite3.connect(db)
+    conn.row_factory = sqlite3.Row
+    rows = conn.execute("""
+        SELECT s.id, s.timestamp, s.symbol, s.exchange, s.ltp, s.zone,
+               s.signal, s.strategy, s.entry, s.target, s.stop_loss,
+               s.risk_reward, s.reasoning,
+               o.result, o.pnl_points
+        FROM signals s
+        LEFT JOIN outcomes o ON o.signal_id = s.id
+        ORDER BY s.timestamp DESC LIMIT 100
+    """).fetchall()
+    conn.close()
+    return {"signals": [dict(r) for r in rows]}
+
+
+@app.post("/signals/{signal_id}/outcome")
+def record_outcome(signal_id: int, body: OutcomeRequest):
+    try:
+        signal_db.record_outcome(signal_id, body.result, body.pnl_points)
+        return {"status": "recorded"}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# ── WebSocket Live Feed ───────────────────────────────────────────────────────
+
+@app.websocket("/ws/live/{symbol}")
+async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", interval: int = 15):
+    await websocket.accept()
+    _ws_clients.append(websocket)
+
+    try:
+        _require_auth()
+        kite = _kite()
+        if exchange.upper() == "NFO" and not any(c.isdigit() for c in symbol):
+            fut  = get_near_month_futures(kite, symbol)
+            tok  = fut["instrument_token"]
+            sym  = fut["tradingsymbol"]
+        else:
+            from kite_data import get_instrument_token
+            sym = symbol.upper()
+            tok = get_instrument_token(kite, symbol, exchange)
+
+        prev = get_prev_day_ohlc(kite, tok)
+        lv   = camarilla.calculate(prev["high"], prev["low"], prev["close"])
+
+        await websocket.send_text(json.dumps({
+            "type": "init",
+            "symbol": sym,
+            "levels": lv.as_dict(),
+            "prev_day": prev,
+        }))
+
+        # Candle builder state
+        state = {"current": None}
+
+        def bucket(ts, mins):
+            total = ts.hour * 60 + ts.minute
+            b = (total // mins) * mins
+            return ts.replace(hour=b // 60, minute=b % 60, second=0, microsecond=0)
+
+        def on_tick(ltp, ts):
+            b = bucket(ts, interval)
+            cur = state["current"]
+            closed = None
+            if cur is None:
+                state["current"] = {"time": b, "open": ltp, "high": ltp, "low": ltp, "close": ltp, "volume": 0}
+            elif b == cur["time"]:
+                cur["high"]  = max(cur["high"], ltp)
+                cur["low"]   = min(cur["low"], ltp)
+                cur["close"] = ltp
+            else:
+                closed = dict(cur)
+                state["current"] = {"time": b, "open": ltp, "high": ltp, "low": ltp, "close": ltp, "volume": 0}
+            return closed
+
+        from kiteconnect import KiteTicker
+        access_token = _state["access_token"]
+        kws = KiteTicker(_state["api_key"], access_token)
+        loop = asyncio.get_event_loop()
+
+        def _on_ticks(ws, ticks):
+            for tick in ticks:
+                if tick["instrument_token"] != tok:
+                    continue
+                price = tick.get("last_price", 0)
+                if not price:
+                    continue
+                ts = tick.get("timestamp") or datetime.datetime.now()
+                if isinstance(ts, str):
+                    ts = datetime.datetime.fromisoformat(ts)
+
+                closed = on_tick(price, ts)
+
+                # LTP update
+                zone = camarilla.signal_from_price(lv, price)
+                ltp_event = {"type": "ltp", "ltp": price, "zone": zone, "time": ts.strftime("%H:%M:%S")}
+                asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(ltp_event)), loop)
+
+                if closed:
+                    c_time = closed["time"].strftime("%H:%M") if hasattr(closed["time"], "strftime") else str(closed["time"])
+                    candle = {**closed, "time": c_time}
+                    enriched = _enrich_candle(candle, lv)
+                    candle_event = {"type": "candle_close", "candle": enriched}
+                    asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(candle_event)), loop)
+
+        def _on_connect(ws, resp):
+            ws.subscribe([tok])
+            ws.set_mode(ws.MODE_FULL, [tok])
+
+        def _on_error(ws, code, reason):
+            asyncio.run_coroutine_threadsafe(
+                websocket.send_text(json.dumps({"type": "error", "message": str(reason)})), loop)
+
+        kws.on_ticks   = _on_ticks
+        kws.on_connect = _on_connect
+        kws.on_error   = _on_error
+
+        t = threading.Thread(target=kws.connect, kwargs={"threaded": False}, daemon=True)
+        t.start()
+
+        # Keep WS alive until client disconnects
+        while True:
+            try:
+                await asyncio.wait_for(websocket.receive_text(), timeout=30)
+            except asyncio.TimeoutError:
+                await websocket.send_text(json.dumps({"type": "ping"}))
+            except WebSocketDisconnect:
+                break
+
+        kws.close()
+
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:
+        try:
+            await websocket.send_text(json.dumps({"type": "error", "message": str(e)}))
+        except Exception:
+            pass
+    finally:
+        if websocket in _ws_clients:
+            _ws_clients.remove(websocket)
+
+
+# ── Start ─────────────────────────────────────────────────────────────────────
+
+if __name__ == "__main__":
+    uvicorn.run("api_server:app", host="127.0.0.1", port=8000, reload=False, log_level="info")

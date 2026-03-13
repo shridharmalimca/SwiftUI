@@ -1,0 +1,137 @@
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../models/auth_state.dart';
+import '../services/api_service.dart';
+import '../services/backend_service.dart';
+
+enum LoginStep { credentials, requestToken, loggedIn }
+
+class LoginViewModel extends ChangeNotifier {
+  final ApiService _api;
+  final BackendService _backend;
+
+  AuthState _auth = const AuthState();
+  LoginStep _step = LoginStep.credentials;
+  String _error = '';
+  bool _loading = false;
+  bool _backendReady = false;
+
+  AuthState  get auth         => _auth;
+  LoginStep  get step         => _step;
+  String     get error        => _error;
+  bool       get loading      => _loading;
+  bool       get backendReady => _backendReady;
+
+  LoginViewModel(this._api, this._backend) {
+    _init();
+  }
+
+  Future<void> _init() async {
+    _setLoading(true);
+    // Start backend
+    final ok = await _backend.start();
+    _backendReady = ok;
+    if (!ok) {
+      _setError('Backend failed to start. Check Python installation.');
+      _setLoading(false);
+      return;
+    }
+    // Load saved credentials from backend config
+    try {
+      final creds = await _api.getCredentials();
+      final key    = creds['api_key'] ?? '';
+      final secret = creds['api_secret'] ?? '';
+      _auth = _auth.copyWith(apiKey: key, apiSecret: secret);
+    } catch (_) {
+      // Fallback to SharedPreferences
+      final prefs = await SharedPreferences.getInstance();
+      final key    = prefs.getString('api_key') ?? '';
+      final secret = prefs.getString('api_secret') ?? '';
+      _auth = _auth.copyWith(apiKey: key, apiSecret: secret);
+    }
+
+    // Check if already logged in
+    try {
+      final status = await _api.getAuthStatus();
+      if (status['logged_in'] == true) {
+        _auth  = _auth.copyWith(loggedIn: true, userName: status['user_name'] ?? '');
+        _step  = LoginStep.loggedIn;
+      }
+    } catch (_) {}
+    _setLoading(false);
+  }
+
+  Future<void> saveCredentials(String apiKey, String secret) async {
+    _setLoading(true);
+    _clearError();
+    try {
+      await _api.saveCredentials(apiKey, secret);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('api_key', apiKey);
+      await prefs.setString('api_secret', secret);
+      _auth = _auth.copyWith(apiKey: apiKey, apiSecret: secret);
+      _setInfo('Credentials saved.');
+    } catch (e) {
+      _setError(e.toString());
+    }
+    _setLoading(false);
+  }
+
+  Future<void> openKiteLogin() async {
+    _setLoading(true);
+    _clearError();
+    try {
+      await _api.openLogin();
+      _step = LoginStep.requestToken;
+      notifyListeners();
+    } catch (e) {
+      _setError(e.toString());
+    }
+    _setLoading(false);
+  }
+
+  Future<void> completeLogin(String requestToken) async {
+    _setLoading(true);
+    _clearError();
+    try {
+      final data = await _api.completeLogin(requestToken.trim());
+      _auth = _auth.copyWith(
+          loggedIn: true, userName: data['user_name'] ?? '');
+      _step = LoginStep.loggedIn;
+      notifyListeners();
+    } catch (e) {
+      _setError(e.toString());
+    }
+    _setLoading(false);
+  }
+
+  Future<void> logout() async {
+    _setLoading(true);
+    try {
+      await _api.logout();
+    } catch (_) {}
+    _auth = _auth.copyWith(loggedIn: false, userName: '');
+    _step = LoginStep.credentials;
+    _setLoading(false);
+  }
+
+  void _setLoading(bool v) {
+    _loading = v;
+    notifyListeners();
+  }
+
+  void _setError(String msg) {
+    _error = msg;
+    notifyListeners();
+  }
+
+  void _setInfo(String msg) {
+    _error = msg;
+    notifyListeners();
+  }
+
+  void _clearError() {
+    _error = '';
+    notifyListeners();
+  }
+}

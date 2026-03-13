@@ -1,0 +1,105 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:http/http.dart' as http;
+
+class ApiService {
+  static const String _base = 'http://127.0.0.1:8000';
+
+  // ── Auth ────────────────────────────────────────────────────────────────────
+
+  Future<Map<String, dynamic>> getCredentials() async {
+    final r = await http.get(Uri.parse('$_base/auth/credentials'));
+    return _parse(r);
+  }
+
+  Future<Map<String, dynamic>> saveCredentials(String apiKey, String secret) async {
+    final r = await http.post(Uri.parse('$_base/auth/credentials'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'api_key': apiKey, 'api_secret': secret}));
+    return _parse(r);
+  }
+
+  Future<Map<String, dynamic>> openLogin() async {
+    final r = await http.post(Uri.parse('$_base/auth/login'));
+    return _parse(r);
+  }
+
+  Future<Map<String, dynamic>> completeLogin(String requestToken) async {
+    final r = await http.post(Uri.parse('$_base/auth/complete'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'request_token': requestToken}));
+    return _parse(r);
+  }
+
+  Future<Map<String, dynamic>> getAuthStatus() async {
+    final r = await http.get(Uri.parse('$_base/auth/status'));
+    return _parse(r);
+  }
+
+  Future<Map<String, dynamic>> logout() async {
+    final r = await http.post(Uri.parse('$_base/auth/logout'));
+    return _parse(r);
+  }
+
+  // ── Market Data ─────────────────────────────────────────────────────────────
+
+  Future<Map<String, dynamic>> getLevels(String symbol, {String exchange = 'NFO'}) async {
+    final r = await http.get(Uri.parse('$_base/levels/$symbol?exchange=$exchange'));
+    return _parse(r);
+  }
+
+  Future<Map<String, dynamic>> getCandles(String symbol,
+      {String exchange = 'NFO', int interval = 15}) async {
+    final r = await http.get(Uri.parse(
+        '$_base/candles/$symbol?exchange=$exchange&interval=$interval'));
+    return _parse(r);
+  }
+
+  // ── Signal History ───────────────────────────────────────────────────────────
+
+  Future<Map<String, dynamic>> getSignalHistory() async {
+    final r = await http.get(Uri.parse('$_base/signals/history'));
+    return _parse(r);
+  }
+
+  Future<void> recordOutcome(int signalId, String result, {double? pnlPoints}) async {
+    await http.post(Uri.parse('$_base/signals/$signalId/outcome'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'result': result, 'pnl_points': pnlPoints}));
+  }
+
+  // ── Model Config ──────────────────────────────────────────────────────────────
+
+  Future<Map<String, dynamic>> getModelConfig() async {
+    final r = await http.get(Uri.parse('$_base/model/config'));
+    return _parse(r);
+  }
+
+  Future<Map<String, dynamic>> saveModelConfig(String ollamaHost, String ollamaModel) async {
+    final r = await http.post(Uri.parse('$_base/model/config'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'ollama_host': ollamaHost, 'ollama_model': ollamaModel}));
+    return _parse(r);
+  }
+
+  // ── Health ───────────────────────────────────────────────────────────────────
+
+  Future<bool> isServerReady() async {
+    try {
+      final r = await http.get(Uri.parse('$_base/')).timeout(const Duration(seconds: 2));
+      return r.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // ── Helpers ──────────────────────────────────────────────────────────────────
+
+  Map<String, dynamic> _parse(http.Response r) {
+    final body = jsonDecode(r.body) as Map<String, dynamic>;
+    if (r.statusCode >= 400) {
+      throw Exception(body['detail'] ?? 'Server error ${r.statusCode}');
+    }
+    return body;
+  }
+}

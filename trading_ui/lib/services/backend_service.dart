@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
+
 /// Manages starting/stopping the FastAPI backend process
 class BackendService {
   Process? _process;
@@ -12,6 +14,17 @@ class BackendService {
   /// Start uvicorn. Returns when server is ready (or times out after 15s).
   Future<bool> start() async {
     if (_running) return true;
+
+    // Check if an existing server is already running on port 8000
+    if (await _isPortOpen()) {
+      // Validate it's our server (check health endpoint returns expected version)
+      if (await _isOurServer()) {
+        _running = true;
+        return true;
+      }
+      // Stale server on port — cannot start; inform user
+      return false;
+    }
 
     // Find Python path
     final python = await _findPython();
@@ -27,14 +40,35 @@ class BackendService {
     final deadline = DateTime.now().add(const Duration(seconds: 20));
     while (DateTime.now().isBefore(deadline)) {
       await Future.delayed(const Duration(milliseconds: 500));
-      try {
-        final sock = await Socket.connect('127.0.0.1', 8000,
-            timeout: const Duration(milliseconds: 300));
-        await sock.close();
+      if (await _isPortOpen()) {
         _running = true;
         return true;
-      } catch (_) {}
+      }
     }
+    return false;
+  }
+
+  Future<bool> _isPortOpen() async {
+    try {
+      final sock = await Socket.connect('127.0.0.1', 8000,
+          timeout: const Duration(milliseconds: 300));
+      await sock.close();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Check that the server on port 8000 is the Trading LLM API (not a stale process)
+  Future<bool> _isOurServer() async {
+    try {
+      final r = await http.get(Uri.parse('http://127.0.0.1:8000/'))
+          .timeout(const Duration(seconds: 2));
+      if (r.statusCode == 200) {
+        final body = jsonDecode(r.body) as Map<String, dynamic>;
+        return body['status'] == 'ok' && body['version'] == '1.0.0';
+      }
+    } catch (_) {}
     return false;
   }
 

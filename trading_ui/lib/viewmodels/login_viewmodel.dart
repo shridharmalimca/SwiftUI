@@ -35,7 +35,7 @@ class LoginViewModel extends ChangeNotifier {
     final ok = await _backend.start();
     _backendReady = ok;
     if (!ok) {
-      _setError('Backend failed to start. Check Python installation.');
+      _setError('Backend failed to start. Another server may be running on port 8000 — kill it and restart.');
       _setLoading(false);
       return;
     }

@@ -65,6 +65,25 @@ def init_db() -> None:
             pnl_points  REAL,
             notes       TEXT
         );
+
+        CREATE TABLE IF NOT EXISTS price_action_labels (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp       TEXT    NOT NULL,
+            symbol          TEXT    NOT NULL,
+            exchange        TEXT    NOT NULL,
+            timeframe       TEXT    NOT NULL,
+            label_type      TEXT    NOT NULL,
+            level_name      TEXT    NOT NULL,
+            level_price     REAL    NOT NULL,
+            candle_time     TEXT,
+            price_at_detect REAL,
+            confidence      REAL,
+            direction       TEXT,
+            description     TEXT,
+            user_confirmed  INTEGER DEFAULT 0,
+            user_correct    INTEGER,
+            user_notes      TEXT
+        );
     """)
     conn.commit()
     conn.close()
@@ -231,6 +250,65 @@ def print_stats() -> None:
         print(f"  {r['id']:<4} {r['timestamp'][:19]:<20} {r['symbol']:<12} {r['signal']:<6} {r['ltp']:<10} {r['result'] or '—'}")
     print(f"{'='*45}\n")
     conn.close()
+
+
+# ── Price Action Labels ─────────────────────────────────────────────────────
+
+def save_price_action_labels(symbol: str, exchange: str, timeframe: str,
+                             labels: list[dict]) -> list[int]:
+    """Save detected price action labels to DB. Returns list of inserted IDs."""
+    init_db()
+    conn = _get_conn()
+    ids = []
+    for l in labels:
+        cur = conn.execute("""
+            INSERT INTO price_action_labels
+              (timestamp, symbol, exchange, timeframe, label_type, level_name,
+               level_price, candle_time, price_at_detect, confidence, direction, description)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            datetime.now().isoformat(),
+            symbol, exchange, timeframe,
+            l.get("type", ""),
+            l.get("level_name", ""),
+            l.get("level_price", 0),
+            l.get("candle_time", ""),
+            l.get("price_at_detection", 0),
+            l.get("confidence", 0),
+            l.get("direction", ""),
+            l.get("description", ""),
+        ))
+        ids.append(cur.lastrowid)
+    conn.commit()
+    conn.close()
+    return ids
+
+
+def confirm_label(label_id: int, correct: bool, notes: str = "") -> None:
+    """User confirms or rejects a detected price action label."""
+    init_db()
+    conn = _get_conn()
+    conn.execute("""
+        UPDATE price_action_labels
+        SET user_confirmed = 1, user_correct = ?, user_notes = ?
+        WHERE id = ?
+    """, (1 if correct else 0, notes, label_id))
+    conn.commit()
+    conn.close()
+
+
+def get_recent_labels(symbol: str, limit: int = 50) -> list[dict]:
+    """Get recent price action labels for a symbol."""
+    init_db()
+    conn = _get_conn()
+    rows = conn.execute("""
+        SELECT * FROM price_action_labels
+        WHERE symbol = ?
+        ORDER BY timestamp DESC
+        LIMIT ?
+    """, (symbol, limit)).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
 
 
 # ── CLI ─────────────────────────────────────────────────────────────────────

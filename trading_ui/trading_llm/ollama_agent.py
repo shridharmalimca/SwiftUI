@@ -15,7 +15,7 @@ import signal_db
 
 
 SYSTEM_PROMPT = """You are an expert stock market trader specializing in Camarilla Pivot Point trading strategies.
-You analyze market data and Camarilla pivot levels to provide precise trading signals.
+You analyze market data, Camarilla pivot levels, VWAP, and price action patterns to provide precise trading signals.
 
 Rules you follow:
 1. BREAKOUT strategy: If price is ABOVE R4 → BUY breakout. If price is BELOW S4 → SELL breakdown.
@@ -27,7 +27,9 @@ Rules you follow:
    - BUY reversal: stop-loss just below S4.
    - SELL reversal: stop-loss just above R4.
 5. Always provide exact price levels (entry, target, stop-loss).
-6. Respond ONLY in valid JSON, no extra text.
+6. Consider price action patterns: breakouts, breakdowns, retests, false breakouts, S/R flips, consolidation, and pullbacks when calibrating confidence and entry timing.
+7. Use VWAP as an additional bias filter — price above VWAP = bullish bias, below = bearish bias.
+8. Respond ONLY in valid JSON, no extra text.
 
 JSON format:
 {
@@ -37,13 +39,63 @@ JSON format:
   "target": <price or null>,
   "stop_loss": <price or null>,
   "risk_reward": <ratio string e.g. "1:2.5" or null>,
-  "reasoning": "<brief explanation>"
+  "confidence": <0.0-1.0>,
+  "reasoning": "<brief explanation including price action context>"
 }"""
 
 
-def build_prompt(symbol: str, current_price: float, levels: CamarillaLevels) -> str:
+def build_prompt(symbol: str, current_price: float, levels: CamarillaLevels,
+                 price_action_ctx: dict = None) -> str:
     d = levels.as_dict()
     context = signal_from_price(levels, current_price)
+
+    pa_block = ""
+    if price_action_ctx:
+        pa_lines = ["\n--- PRICE ACTION CONTEXT ---"]
+
+        # VWAP
+        vwap_val = price_action_ctx.get("vwap", 0)
+        if vwap_val:
+            bias = "BULLISH" if current_price > vwap_val else "BEARISH"
+            pa_lines.append(f"VWAP: {vwap_val:.2f}  (Price {'above' if current_price > vwap_val else 'below'} VWAP → {bias} bias)")
+
+        # ATR
+        atr_val = price_action_ctx.get("atr", 0)
+        if atr_val:
+            pa_lines.append(f"ATR (14): {atr_val:.2f}")
+
+        # Recent labels
+        labels = price_action_ctx.get("labels", [])
+        if labels:
+            # Show most recent 8 labels
+            recent = labels[-8:] if len(labels) > 8 else labels
+            pa_lines.append(f"\nDetected Patterns ({len(labels)} total, showing recent):")
+            for l in recent:
+                conf_str = f"{l['confidence']*100:.0f}%" if isinstance(l.get('confidence'), (int, float)) else "?"
+                pa_lines.append(
+                    f"  • {l['type']} at {l['level_name']} ({l['level_price']:.2f}) "
+                    f"@ {l.get('candle_time','')} — conf: {conf_str} — {l.get('description','')}"
+                )
+
+        # Zone stats
+        zone_stats = price_action_ctx.get("zone_stats", {})
+        if zone_stats:
+            pa_lines.append("\nHistorical Zone Stats:")
+            for zname, zstat in zone_stats.items():
+                pa_lines.append(
+                    f"  {zname} ({zstat['level_price']:.2f}): "
+                    f"{zstat['touches']} touches, "
+                    f"cont. rate {zstat['continuation_rate']:.0f}%, "
+                    f"avg move {zstat['avg_move_after']:+.1f}pts"
+                )
+
+        # Summary
+        summary = price_action_ctx.get("summary", "")
+        if summary:
+            pa_lines.append(f"\nSummary: {summary}")
+
+        pa_lines.append("Use price action patterns and zone stats to calibrate confidence and timing.\n")
+        pa_block = "\n".join(pa_lines)
 
     return f"""Analyze this stock for a trading signal using Camarilla Pivot strategy.
 
@@ -68,8 +120,8 @@ Camarilla Levels (based on previous day OHLC):
   S5             : {d['S5']}
   S6             : {d['S6']}
   S7 (Extreme)   : {d['S7']}
-{signal_db.build_few_shot_block(context, symbol)}
-Based on the Camarilla rules, provide a trading signal in the required JSON format."""
+{pa_block}{signal_db.build_few_shot_block(context, symbol)}
+Based on the Camarilla rules and price action context, provide a trading signal in the required JSON format."""
 
 
 def query_ollama(prompt: str) -> str:
@@ -114,12 +166,13 @@ def parse_signal(raw: str) -> dict:
         raise ValueError(f"Could not parse JSON from LLM response:\n{raw}")
 
 
-def generate_signal(symbol: str, current_price: float, levels: CamarillaLevels, exchange: str = "NSE") -> dict:
+def generate_signal(symbol: str, current_price: float, levels: CamarillaLevels,
+                    exchange: str = "NSE", price_action_ctx: dict = None) -> dict:
     """
     Main entry: build prompt → query Ollama → parse & return signal dict.
     Also saves the signal to the DB (Level 1) and injects past similar setups (Level 2).
     """
-    prompt = build_prompt(symbol, current_price, levels)
+    prompt = build_prompt(symbol, current_price, levels, price_action_ctx)
     raw_response = query_ollama(prompt)
     signal = parse_signal(raw_response)
     signal["symbol"] = symbol

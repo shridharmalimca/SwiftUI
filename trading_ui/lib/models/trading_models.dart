@@ -116,3 +116,81 @@ class SignalHistoryItem {
         notes:     j['notes'],
       );
 }
+
+
+// ── Price Action Label ──────────────────────────────────────────────────────
+
+class PriceActionLabel {
+  final int? id;
+  final String type;
+  final String levelName;
+  final double levelPrice;
+  final String candleTime;
+  final double priceAtDetection;
+  final double confidence;
+  final String direction;
+  final String description;
+  final bool userConfirmed;
+  final bool? userCorrect;
+  final String? userNotes;
+
+  const PriceActionLabel({
+    this.id,
+    required this.type,
+    required this.levelName,
+    required this.levelPrice,
+    this.candleTime = '',
+    this.priceAtDetection = 0,
+    this.confidence = 0,
+    this.direction = '',
+    this.description = '',
+    this.userConfirmed = false,
+    this.userCorrect,
+    this.userNotes,
+  });
+
+  factory PriceActionLabel.fromJson(Map<String, dynamic> j) => PriceActionLabel(
+        id: j['id'],
+        type: j['type'] ?? j['label_type'] ?? '',
+        levelName: j['level_name'] ?? '',
+        levelPrice: (j['level_price'] ?? 0).toDouble(),
+        candleTime: j['candle_time'] ?? '',
+        priceAtDetection: (j['price_at_detection'] ?? j['price_at_detect'] ?? 0).toDouble(),
+        confidence: (j['confidence'] ?? 0).toDouble(),
+        direction: j['direction'] ?? '',
+        description: j['description'] ?? '',
+        userConfirmed: (j['user_confirmed'] ?? 0) == 1,
+        userCorrect: j['user_correct'] == null ? null : j['user_correct'] == 1,
+        userNotes: j['user_notes'],
+      );
+}
+
+
+class PriceActionResult {
+  final List<PriceActionLabel> labels;
+  final Map<String, dynamic> zoneStats;
+  final double vwap;
+  final double atr;
+  final String summary;
+
+  const PriceActionResult({
+    this.labels = const [],
+    this.zoneStats = const {},
+    this.vwap = 0,
+    this.atr = 0,
+    this.summary = '',
+  });
+
+  factory PriceActionResult.fromJson(Map<String, dynamic> j) {
+    final labelsList = (j['labels'] as List? ?? [])
+        .map((l) => PriceActionLabel.fromJson(l as Map<String, dynamic>))
+        .toList();
+    return PriceActionResult(
+      labels: labelsList,
+      zoneStats: j['zone_stats'] as Map<String, dynamic>? ?? {},
+      vwap: (j['vwap'] ?? 0).toDouble(),
+      atr: (j['atr'] ?? 0).toDouble(),
+      summary: j['summary'] ?? '',
+    );
+  }
+}

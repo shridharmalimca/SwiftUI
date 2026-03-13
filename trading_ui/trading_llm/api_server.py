@@ -42,6 +42,9 @@ import camarilla
 import config
 import signal_db
 from kite_data import get_kite_client, get_near_month_futures, get_prev_day_ohlc
+import indicators
+import historical_data
+import price_action
 
 app = FastAPI(title="Trading LLM API", version="1.0.0")
 
@@ -378,6 +381,92 @@ def update_outcome(signal_id: int, body: OutcomeRequest):
     try:
         signal_db.update_outcome(signal_id, body.result, body.pnl_points, body.notes)
         return {"status": "updated"}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# ── Price Action Analysis ─────────────────────────────────────────────────────
+
+class LabelConfirmation(BaseModel):
+    correct: bool
+    notes: Optional[str] = ""
+
+
+@app.get("/price-action/{symbol}")
+def get_price_action(symbol: str, exchange: str = "NFO", interval: int = 15, days: int = 5):
+    """Run price action analysis on recent candles + Camarilla levels."""
+    _require_auth()
+    try:
+        kite = _kite()
+        if exchange.upper() == "NFO" and not any(c.isdigit() for c in symbol):
+            fut = get_near_month_futures(kite, symbol)
+            tok = fut["instrument_token"]
+            sym = fut["tradingsymbol"]
+        else:
+            from kite_data import get_instrument_token
+            sym = symbol.upper()
+            tok = get_instrument_token(kite, symbol, exchange)
+
+        # Get prev day OHLC for Camarilla levels
+        prev = get_prev_day_ohlc(kite, tok)
+        levels = indicators.camarilla_levels(prev["high"], prev["low"], prev["close"])
+
+        # Fetch multi-day intraday candles
+        candles = historical_data.fetch_multi_day_intraday(
+            kite, tok, sym, exchange, days=days, interval_mins=interval)
+
+        if not candles:
+            return {"symbol": sym, "labels": [], "zone_stats": {},
+                    "summary": "No candle data available", "vwap": 0, "atr": 0}
+
+        # Compute VWAP (on today's candles only)
+        import datetime as _dt
+        today_str = _dt.date.today().strftime("%Y-%m-%d")
+        today_candles = [c for c in candles if c.get("date") == today_str]
+        vwap_values = indicators.vwap(today_candles) if today_candles else None
+
+        # For analysis, use full vwap across all candles (padded for non-today)
+        full_vwap = None
+        if vwap_values:
+            # Pad with None for older candles, actual VWAP for today
+            older_count = len(candles) - len(today_candles)
+            full_vwap = [0.0] * older_count + vwap_values
+
+        # Run price action analysis
+        result = price_action.analyse(candles, levels, full_vwap)
+
+        # Save labels to DB
+        if result["labels"]:
+            timeframe = f"{interval}min"
+            label_ids = signal_db.save_price_action_labels(
+                sym, exchange, timeframe, result["labels"])
+            for label, lid in zip(result["labels"], label_ids):
+                label["id"] = lid
+
+        result["symbol"] = sym
+        result["levels"] = levels
+        return result
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/price-action/{symbol}/labels")
+def get_labels(symbol: str):
+    """Get recent price action labels for a symbol."""
+    try:
+        labels = signal_db.get_recent_labels(symbol)
+        return {"labels": labels}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/price-action/labels/{label_id}/confirm")
+def confirm_label(label_id: int, body: LabelConfirmation):
+    """User confirms or rejects a detected price action label."""
+    try:
+        signal_db.confirm_label(label_id, body.correct, body.notes or "")
+        return {"status": "confirmed"}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 

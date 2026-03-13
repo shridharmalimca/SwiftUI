@@ -97,6 +97,28 @@ class ApiService {
     return _parse(r);
   }
 
+  // ── Price Action ────────────────────────────────────────────────────────────
+
+  Future<Map<String, dynamic>> getPriceAction(String symbol,
+      {String exchange = 'NFO', int interval = 15, int days = 5}) async {
+    final r = await http.get(Uri.parse(
+        '$_base/price-action/$symbol?exchange=$exchange&interval=$interval&days=$days'))
+        .timeout(const Duration(seconds: 30));
+    return _parse(r);
+  }
+
+  Future<Map<String, dynamic>> getPriceActionLabels(String symbol) async {
+    final r = await http.get(Uri.parse('$_base/price-action/$symbol/labels'))
+        .timeout(const Duration(seconds: 10));
+    return _parse(r);
+  }
+
+  Future<void> confirmLabel(int labelId, bool correct, {String notes = ''}) async {
+    await http.post(Uri.parse('$_base/price-action/labels/$labelId/confirm'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'correct': correct, 'notes': notes}));
+  }
+
   // ── Health ───────────────────────────────────────────────────────────────────
 
   Future<bool> isServerReady() async {

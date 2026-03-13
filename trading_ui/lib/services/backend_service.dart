@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 /// Manages starting/stopping the FastAPI backend process
@@ -21,6 +22,7 @@ class BackendService {
     // First check if our server is already running on any port
     for (int p = 8000; p <= 8020; p++) {
       if (await _isPortOpen(p) && await _isOurServer(p)) {
+        debugPrint('[BackendService] Found our server on port $p');
         _port = p;
         _running = true;
         return true;
@@ -35,9 +37,12 @@ class BackendService {
         break;
       }
     }
-    if (freePort == null) return false; // all ports occupied
+    if (freePort == null) {
+      debugPrint('[BackendService] All ports 8000-8020 occupied');
+      return false;
+    }
 
-    // Start backend on that single port
+    debugPrint('[BackendService] Starting on port $freePort');
     return _startOnPort(freePort);
   }
 
@@ -46,6 +51,8 @@ class BackendService {
     final serverFile = _serverPath();
     final workDir = _tradingLlmDir();
 
+    debugPrint('[BackendService] python=$python server=$serverFile workDir=$workDir');
+
     try {
       _process = await Process.start(
         python,
@@ -53,23 +60,36 @@ class BackendService {
         workingDirectory: workDir,
       );
     } catch (e) {
+      debugPrint('[BackendService] Process.start failed: $e');
       return false;
     }
 
+    // Capture stderr for debugging
+    _process!.stderr.transform(const SystemEncoding().decoder).listen(
+      (line) => debugPrint('[Backend stderr] $line'),
+    );
+    _process!.stdout.transform(const SystemEncoding().decoder).listen(
+      (line) => debugPrint('[Backend stdout] $line'),
+    );
+
     // Listen for early exit (crash)
     bool exited = false;
-    _process!.exitCode.then((_) => exited = true);
+    _process!.exitCode.then((code) {
+      debugPrint('[BackendService] Process exited with code $code');
+      exited = true;
+    });
 
     final deadline = DateTime.now().add(const Duration(seconds: 15));
     while (DateTime.now().isBefore(deadline) && !exited) {
       await Future.delayed(const Duration(milliseconds: 500));
       if (await _isPortOpen(port)) {
+        debugPrint('[BackendService] Server ready on port $port');
         _port = port;
         _running = true;
         return true;
       }
     }
-    // Timed out or process crashed
+    debugPrint('[BackendService] Timed out or crashed (exited=$exited)');
     _process?.kill();
     _process = null;
     return false;

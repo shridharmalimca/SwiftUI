@@ -12,35 +12,34 @@ class ModelView extends StatefulWidget {
 class _ModelViewState extends State<ModelView> {
   final _hostCtrl  = TextEditingController();
   final _modelCtrl = TextEditingController();
+  late final ModelViewModel _vm;
 
   @override
   void initState() {
     super.initState();
-    final vm = context.read<ModelViewModel>();
-    _hostCtrl.text  = vm.ollamaHost;
-    _modelCtrl.text = vm.ollamaModel;
-    vm.addListener(_syncFields);
-    // Load config on first display (backend should be ready by now)
+    _vm = context.read<ModelViewModel>();
+    _hostCtrl.text  = _vm.ollamaHost;
+    _modelCtrl.text = _vm.ollamaModel;
+    _vm.addListener(_syncFields);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<ModelViewModel>().loadConfig();
+      _vm.loadConfig();
     });
   }
 
   void _syncFields() {
     if (!mounted) return;
-    final vm = context.read<ModelViewModel>();
-    if (vm.loading) return;
-    if (_hostCtrl.text.isEmpty && vm.ollamaHost.isNotEmpty) {
-      _hostCtrl.text = vm.ollamaHost;
+    if (_vm.loading) return;
+    if (_hostCtrl.text.isEmpty && _vm.ollamaHost.isNotEmpty) {
+      _hostCtrl.text = _vm.ollamaHost;
     }
-    if (_modelCtrl.text.isEmpty && vm.ollamaModel.isNotEmpty) {
-      _modelCtrl.text = vm.ollamaModel;
+    if (_modelCtrl.text.isEmpty && _vm.ollamaModel.isNotEmpty) {
+      _modelCtrl.text = _vm.ollamaModel;
     }
   }
 
   @override
   void dispose() {
-    context.read<ModelViewModel>().removeListener(_syncFields);
+    _vm.removeListener(_syncFields);
     _hostCtrl.dispose();
     _modelCtrl.dispose();
     super.dispose();

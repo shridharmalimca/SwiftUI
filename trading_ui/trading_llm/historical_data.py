@@ -179,24 +179,37 @@ def fetch_daily(kite, instrument_token: int, symbol: str, exchange: str,
 
 
 def fetch_multi_day_intraday(kite, instrument_token: int, symbol: str, exchange: str,
-                             days: int = 5, interval_mins: int = 15) -> List[dict]:
+                             days: int = 5, interval_mins: int = 15,
+                             from_date: Optional[datetime.date] = None,
+                             to_date: Optional[datetime.date] = None) -> List[dict]:
     """
-    Fetch intraday candles for the last N trading days.
-    Useful for multi-day price action analysis at intraday resolution.
+    Fetch intraday candles for a date range or last N trading days.
+    If from_date/to_date are provided, they take priority over `days`.
     """
     all_candles = []
     today = datetime.date.today()
 
-    for offset in range(days, -1, -1):
-        d = today - datetime.timedelta(days=offset)
-        # Skip weekends
-        if d.weekday() >= 5:
-            continue
-        try:
-            day_candles = fetch_intraday(kite, instrument_token, symbol, exchange,
-                                         d, interval_mins)
-            all_candles.extend(day_candles)
-        except Exception:
-            continue
+    if from_date and to_date:
+        d = from_date
+        while d <= to_date:
+            if d.weekday() < 5:  # Skip weekends
+                try:
+                    day_candles = fetch_intraday(kite, instrument_token, symbol, exchange,
+                                                 d, interval_mins)
+                    all_candles.extend(day_candles)
+                except Exception:
+                    pass
+            d += datetime.timedelta(days=1)
+    else:
+        for offset in range(days, -1, -1):
+            d = today - datetime.timedelta(days=offset)
+            if d.weekday() >= 5:
+                continue
+            try:
+                day_candles = fetch_intraday(kite, instrument_token, symbol, exchange,
+                                             d, interval_mins)
+                all_candles.extend(day_candles)
+            except Exception:
+                continue
 
     return all_candles

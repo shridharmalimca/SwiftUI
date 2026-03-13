@@ -393,7 +393,8 @@ class LabelConfirmation(BaseModel):
 
 
 @app.get("/price-action/{symbol}")
-def get_price_action(symbol: str, exchange: str = "NFO", interval: int = 15, days: int = 5):
+def get_price_action(symbol: str, exchange: str = "NFO", interval: int = 15,
+                     days: int = 5, from_date: Optional[str] = None, to_date: Optional[str] = None):
     """Run price action analysis on recent candles + Camarilla levels."""
     _require_auth()
     try:
@@ -411,16 +412,21 @@ def get_price_action(symbol: str, exchange: str = "NFO", interval: int = 15, day
         prev = get_prev_day_ohlc(kite, tok)
         levels = indicators.camarilla_levels(prev["high"], prev["low"], prev["close"])
 
-        # Fetch multi-day intraday candles
+        # Parse date range if provided
+        import datetime as _dt
+        fd = _dt.date.fromisoformat(from_date) if from_date else None
+        td = _dt.date.fromisoformat(to_date) if to_date else None
+
+        # Fetch candles
         candles = historical_data.fetch_multi_day_intraday(
-            kite, tok, sym, exchange, days=days, interval_mins=interval)
+            kite, tok, sym, exchange, days=days, interval_mins=interval,
+            from_date=fd, to_date=td)
 
         if not candles:
             return {"symbol": sym, "labels": [], "zone_stats": {},
                     "summary": "No candle data available", "vwap": 0, "atr": 0}
 
         # Compute VWAP (on today's candles only)
-        import datetime as _dt
         today_str = _dt.date.today().strftime("%Y-%m-%d")
         today_candles = [c for c in candles if c.get("date") == today_str]
         vwap_values = indicators.vwap(today_candles) if today_candles else None

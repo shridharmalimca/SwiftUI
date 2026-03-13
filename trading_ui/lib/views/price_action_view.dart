@@ -82,6 +82,56 @@ class _PriceActionViewState extends State<PriceActionView> {
             const SizedBox(width: 8),
             const Text('Price Action',
                 style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
+            const SizedBox(width: 16),
+            // Day presets
+            _dayChip(vm, 1, '1D'),
+            const SizedBox(width: 4),
+            _dayChip(vm, 5, '5D'),
+            const SizedBox(width: 4),
+            _dayChip(vm, 15, '15D'),
+            const SizedBox(width: 4),
+            _dayChip(vm, 30, '30D'),
+            const SizedBox(width: 8),
+            // Date range picker button
+            InkWell(
+              onTap: () => _pickDateRange(vm),
+              borderRadius: BorderRadius.circular(4),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: vm.fromDate != null
+                      ? const Color(0xFF387ADF).withOpacity(0.2)
+                      : const Color(0xFF2D3561).withOpacity(0.3),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(
+                    color: vm.fromDate != null
+                        ? const Color(0xFF387ADF).withOpacity(0.5)
+                        : const Color(0xFF2D3561),
+                  ),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.date_range, size: 14,
+                      color: vm.fromDate != null ? const Color(0xFF387ADF) : Colors.white38),
+                  const SizedBox(width: 4),
+                  Text(
+                    vm.fromDate != null
+                        ? '${_fmtDate(vm.fromDate!)} → ${_fmtDate(vm.toDate!)}'
+                        : 'Custom Range',
+                    style: TextStyle(
+                      color: vm.fromDate != null ? const Color(0xFF387ADF) : Colors.white38,
+                      fontSize: 10,
+                    ),
+                  ),
+                  if (vm.fromDate != null) ...[
+                    const SizedBox(width: 4),
+                    InkWell(
+                      onTap: () { vm.clearDateRange(); vm.setDays(5); },
+                      child: const Icon(Icons.close, size: 12, color: Colors.white38),
+                    ),
+                  ],
+                ]),
+              ),
+            ),
             const Spacer(),
             if (vm.result != null) ...[
               _infoChip('VWAP', vm.result!.vwap.toStringAsFixed(2), Colors.cyan),
@@ -103,6 +153,57 @@ class _PriceActionViewState extends State<PriceActionView> {
           ],
         ),
       );
+
+  Widget _dayChip(PriceActionViewModel vm, int days, String label) {
+    final isSelected = vm.fromDate == null && vm.days == days;
+    return InkWell(
+      onTap: () => vm.setDays(days),
+      borderRadius: BorderRadius.circular(4),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: isSelected ? const Color(0xFF387ADF).withOpacity(0.2) : Colors.transparent,
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(
+            color: isSelected ? const Color(0xFF387ADF) : const Color(0xFF2D3561),
+          ),
+        ),
+        child: Text(label,
+            style: TextStyle(
+              color: isSelected ? const Color(0xFF387ADF) : Colors.white38,
+              fontSize: 10,
+              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+            )),
+      ),
+    );
+  }
+
+  Future<void> _pickDateRange(PriceActionViewModel vm) async {
+    final now = DateTime.now();
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: now.subtract(const Duration(days: 365)),
+      lastDate: now,
+      initialDateRange: vm.fromDate != null && vm.toDate != null
+          ? DateTimeRange(start: vm.fromDate!, end: vm.toDate!)
+          : DateTimeRange(start: now.subtract(const Duration(days: 5)), end: now),
+      builder: (context, child) => Theme(
+        data: ThemeData.dark().copyWith(
+          colorScheme: const ColorScheme.dark(
+            primary: Color(0xFF387ADF),
+            surface: Color(0xFF16213E),
+          ),
+        ),
+        child: child!,
+      ),
+    );
+    if (picked != null) {
+      vm.setDateRange(picked.start, picked.end);
+    }
+  }
+
+  String _fmtDate(DateTime d) =>
+      '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}';
 
   Widget _infoChip(String label, String value, Color color) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),

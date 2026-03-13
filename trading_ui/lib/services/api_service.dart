@@ -100,10 +100,13 @@ class ApiService {
   // ── Price Action ────────────────────────────────────────────────────────────
 
   Future<Map<String, dynamic>> getPriceAction(String symbol,
-      {String exchange = 'NFO', int interval = 15, int days = 5}) async {
-    final r = await http.get(Uri.parse(
-        '$_base/price-action/$symbol?exchange=$exchange&interval=$interval&days=$days'))
-        .timeout(const Duration(seconds: 30));
+      {String exchange = 'NFO', int interval = 15, int days = 5,
+       String? fromDate, String? toDate}) async {
+    var url = '$_base/price-action/$symbol?exchange=$exchange&interval=$interval&days=$days';
+    if (fromDate != null) url += '&from_date=$fromDate';
+    if (toDate != null) url += '&to_date=$toDate';
+    final r = await http.get(Uri.parse(url))
+        .timeout(const Duration(seconds: 60));
     return _parse(r);
   }
 

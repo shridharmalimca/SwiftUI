@@ -12,6 +12,7 @@ class StrategyView extends StatefulWidget {
 
 class _StrategyViewState extends State<StrategyView> {
   final _symbolCtrl = TextEditingController(text: 'NIFTY');
+  int? _expandedIdx;
 
   @override
   void dispose() {
@@ -202,24 +203,123 @@ class _StrategyViewState extends State<StrategyView> {
     const cols = ['Time', 'O', 'H', 'L', 'C', 'Trend', 'Zone', 'Signal', 'Strategy', 'Reason'];
     return Column(
       children: [
+        // Live candle banner (when live feed is active)
+        if (vm.liveActive && vm.ltp > 0) _buildLiveCandle(vm),
         // Header
-        _tableRow(
-          cells: cols,
-          header: true,
-        ),
+        _tableRow(cells: cols, header: true),
         const Divider(height: 1, color: Color(0xFF2D3561)),
-        // Rows
+        // Rows (newest first, tappable to expand)
         Expanded(
           child: ListView.builder(
             itemCount: vm.candles.length,
             itemBuilder: (_, i) {
-              return _candleRow(vm.candles[vm.candles.length - 1 - i]);
+              final realIdx = vm.candles.length - 1 - i;
+              final c = vm.candles[realIdx];
+              final isExpanded = _expandedIdx == realIdx;
+              return Column(
+                children: [
+                  InkWell(
+                    onTap: c.reason.isNotEmpty
+                        ? () => setState(() => _expandedIdx = isExpanded ? null : realIdx)
+                        : null,
+                    child: _candleRow(c, highlight: isExpanded),
+                  ),
+                  if (isExpanded) _buildCandleDetail(c),
+                ],
+              );
             },
           ),
         ),
       ],
     );
   }
+
+  // ── Live Candle Banner ────────────────────────────────────────────────────
+
+  Widget _buildLiveCandle(StrategyViewModel vm) {
+    final lastCandle = vm.candles.isNotEmpty ? vm.candles.last : null;
+    return Container(
+      color: const Color(0xFF1A2744),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: Row(
+        children: [
+          Container(
+            width: 8, height: 8,
+            decoration: BoxDecoration(
+              color: const Color(0xFF00C897),
+              shape: BoxShape.circle,
+              boxShadow: [BoxShadow(color: const Color(0xFF00C897).withOpacity(0.5), blurRadius: 4)],
+            ),
+          ),
+          const SizedBox(width: 8),
+          const Text('LIVE', style: TextStyle(color: Color(0xFF00C897), fontSize: 10,
+              fontWeight: FontWeight.bold, letterSpacing: 1)),
+          const SizedBox(width: 12),
+          Text('LTP: ${vm.ltp.toStringAsFixed(2)}',
+              style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+          const SizedBox(width: 16),
+          if (vm.ltpZone.isNotEmpty) ...[
+            _zoneBadge(vm.ltpZone, small: true),
+            const SizedBox(width: 16),
+          ],
+          if (lastCandle != null) ...[
+            Text('Last: ${lastCandle.time}',
+                style: const TextStyle(color: Colors.white38, fontSize: 11)),
+            const SizedBox(width: 8),
+            Text('O:${lastCandle.open.toStringAsFixed(0)} H:${lastCandle.high.toStringAsFixed(0)} '
+                'L:${lastCandle.low.toStringAsFixed(0)} C:${lastCandle.close.toStringAsFixed(0)}',
+                style: const TextStyle(color: Colors.white54, fontSize: 11)),
+          ],
+          if (lastCandle != null && lastCandle.signal.isNotEmpty) ...[
+            const SizedBox(width: 12),
+            Text(lastCandle.signal,
+                style: TextStyle(
+                    color: _signalColor(lastCandle.signal),
+                    fontSize: 12, fontWeight: FontWeight.bold)),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // ── Expanded Candle Detail ────────────────────────────────────────────────
+
+  Widget _buildCandleDetail(CandleModel c) => Container(
+        color: const Color(0xFF0F0F23),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              const Text('Zone: ', style: TextStyle(color: Colors.white38, fontSize: 11)),
+              _zoneBadge(c.zone),
+              const SizedBox(width: 16),
+              const Text('Signal: ', style: TextStyle(color: Colors.white38, fontSize: 11)),
+              Text(c.signal,
+                  style: TextStyle(color: _signalColor(c.signal), fontSize: 12,
+                      fontWeight: FontWeight.bold)),
+              const SizedBox(width: 16),
+              const Text('Strategy: ', style: TextStyle(color: Colors.white38, fontSize: 11)),
+              Text(c.strategy, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+            ]),
+            const SizedBox(height: 8),
+            const Text('📋 Signal Condition',
+                style: TextStyle(color: Color(0xFF387ADF), fontSize: 11, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFF1A1A2E),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: const Color(0xFF2D3561).withOpacity(0.5)),
+              ),
+              child: SelectableText(c.reason,
+                  style: const TextStyle(color: Colors.white60, fontSize: 12, height: 1.4)),
+            ),
+          ],
+        ),
+      );
 
   Widget _tableRow({required List<String> cells, bool header = false}) => Container(
         color: header ? const Color(0xFF0F0F23) : Colors.transparent,
@@ -244,7 +344,7 @@ class _StrategyViewState extends State<StrategyView> {
         ),
       );
 
-  Widget _candleRow(CandleModel c) {
+  Widget _candleRow(CandleModel c, {bool highlight = false}) {
     final sigColor = _signalColor(c.signal);
     final trendIcon = c.trend == 'UP' ? '▲' : c.trend == 'DOWN' ? '▼' : '—';
     final trendColor = c.trend == 'UP'
@@ -254,6 +354,7 @@ class _StrategyViewState extends State<StrategyView> {
             : Colors.white38;
     return Container(
       decoration: BoxDecoration(
+        color: highlight ? const Color(0xFF16213E) : Colors.transparent,
         border: Border(bottom: BorderSide(color: const Color(0xFF2D3561).withOpacity(0.3))),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),

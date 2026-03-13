@@ -18,45 +18,58 @@ class BackendService {
     if (_running) return true;
     _running = false;
 
-    // Try preferred port range, reuse our own server if found
+    // First check if our server is already running on any port
     for (int p = 8000; p <= 8020; p++) {
-      if (await _isPortOpen(p)) {
-        if (await _isOurServer(p)) {
-          _port = p;
-          _running = true;
-          return true;
-        }
-        // Port occupied by something else — skip it
-        continue;
+      if (await _isPortOpen(p) && await _isOurServer(p)) {
+        _port = p;
+        _running = true;
+        return true;
       }
-      // Port is free — start our server here
-      final ok = await _startOnPort(p);
-      if (ok) return true;
     }
-    return false;
+
+    // Find first free port
+    int? freePort;
+    for (int p = 8000; p <= 8020; p++) {
+      if (!await _isPortOpen(p)) {
+        freePort = p;
+        break;
+      }
+    }
+    if (freePort == null) return false; // all ports occupied
+
+    // Start backend on that single port
+    return _startOnPort(freePort);
   }
 
   Future<bool> _startOnPort(int port) async {
     final python = await _findPython();
     final serverFile = _serverPath();
+    final workDir = _tradingLlmDir();
 
-    _process = await Process.start(
-      python,
-      [serverFile, '--port', '$port'],
-      workingDirectory: _tradingLlmDir(),
-    );
+    try {
+      _process = await Process.start(
+        python,
+        [serverFile, '--port', '$port'],
+        workingDirectory: workDir,
+      );
+    } catch (e) {
+      return false;
+    }
 
-    final deadline = DateTime.now().add(const Duration(seconds: 20));
-    while (DateTime.now().isBefore(deadline)) {
+    // Listen for early exit (crash)
+    bool exited = false;
+    _process!.exitCode.then((_) => exited = true);
+
+    final deadline = DateTime.now().add(const Duration(seconds: 15));
+    while (DateTime.now().isBefore(deadline) && !exited) {
       await Future.delayed(const Duration(milliseconds: 500));
       if (await _isPortOpen(port)) {
-        if (await _isOurServer(port)) {
-          _port = port;
-          _running = true;
-          return true;
-        }
+        _port = port;
+        _running = true;
+        return true;
       }
     }
+    // Timed out or process crashed
     _process?.kill();
     _process = null;
     return false;

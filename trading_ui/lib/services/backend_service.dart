@@ -8,51 +8,63 @@ import 'package:http/http.dart' as http;
 class BackendService {
   Process? _process;
   bool _running = false;
+  int _port = 8000;
 
   bool get isRunning => _running;
+  int get port => _port;
 
-  /// Start uvicorn. Returns when server is ready (or times out after 15s).
+  /// Start uvicorn on the first available port (tries 8000-8020).
   Future<bool> start() async {
     if (_running) return true;
-    // Reset in case of retry
     _running = false;
 
-    // Check if an existing server is already running on port 8000
-    if (await _isPortOpen()) {
-      // Validate it's our server (check health endpoint returns expected version)
-      if (await _isOurServer()) {
-        _running = true;
-        return true;
+    // Try preferred port range, reuse our own server if found
+    for (int p = 8000; p <= 8020; p++) {
+      if (await _isPortOpen(p)) {
+        if (await _isOurServer(p)) {
+          _port = p;
+          _running = true;
+          return true;
+        }
+        // Port occupied by something else — skip it
+        continue;
       }
-      // Stale server on port — cannot start; inform user
-      return false;
+      // Port is free — start our server here
+      final ok = await _startOnPort(p);
+      if (ok) return true;
     }
+    return false;
+  }
 
-    // Find Python path
+  Future<bool> _startOnPort(int port) async {
     final python = await _findPython();
     final serverFile = _serverPath();
 
     _process = await Process.start(
       python,
-      [serverFile],
+      [serverFile, '--port', '$port'],
       workingDirectory: _tradingLlmDir(),
     );
 
-    // Wait for server to be ready
     final deadline = DateTime.now().add(const Duration(seconds: 20));
     while (DateTime.now().isBefore(deadline)) {
       await Future.delayed(const Duration(milliseconds: 500));
-      if (await _isPortOpen()) {
-        _running = true;
-        return true;
+      if (await _isPortOpen(port)) {
+        if (await _isOurServer(port)) {
+          _port = port;
+          _running = true;
+          return true;
+        }
       }
     }
+    _process?.kill();
+    _process = null;
     return false;
   }
 
-  Future<bool> _isPortOpen() async {
+  Future<bool> _isPortOpen(int port) async {
     try {
-      final sock = await Socket.connect('127.0.0.1', 8000,
+      final sock = await Socket.connect('127.0.0.1', port,
           timeout: const Duration(milliseconds: 300));
       await sock.close();
       return true;
@@ -61,10 +73,10 @@ class BackendService {
     }
   }
 
-  /// Check that the server on port 8000 is the Trading LLM API (not a stale process)
-  Future<bool> _isOurServer() async {
+  /// Check that the server on given port is the Trading LLM API
+  Future<bool> _isOurServer(int port) async {
     try {
-      final r = await http.get(Uri.parse('http://127.0.0.1:8000/'))
+      final r = await http.get(Uri.parse('http://127.0.0.1:$port/'))
           .timeout(const Duration(seconds: 2));
       if (r.statusCode == 200) {
         final body = jsonDecode(r.body) as Map<String, dynamic>;

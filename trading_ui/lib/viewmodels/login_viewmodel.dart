@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/auth_state.dart';
 import '../services/api_service.dart';
 import '../services/backend_service.dart';
+import '../services/websocket_service.dart';
 import 'model_viewmodel.dart';
 
 enum LoginStep { credentials, requestToken, loggedIn }
@@ -11,6 +12,7 @@ class LoginViewModel extends ChangeNotifier {
   final ApiService _api;
   final BackendService _backend;
   final ModelViewModel? _modelVm;
+  final WebSocketService? _ws;
 
   AuthState _auth = const AuthState();
   LoginStep _step = LoginStep.credentials;
@@ -23,22 +25,26 @@ class LoginViewModel extends ChangeNotifier {
   String     get error        => _error;
   bool       get loading      => _loading;
   bool       get backendReady => _backendReady;
+  int        get backendPort  => _backend.port;
 
-  LoginViewModel(this._api, this._backend, {ModelViewModel? modelVm})
-      : _modelVm = modelVm {
+  LoginViewModel(this._api, this._backend, {ModelViewModel? modelVm, WebSocketService? ws})
+      : _modelVm = modelVm, _ws = ws {
     _init();
   }
 
   Future<void> _init() async {
     _setLoading(true);
-    // Start backend
+    // Start backend on first available port
     final ok = await _backend.start();
     _backendReady = ok;
     if (!ok) {
-      _setError('Backend failed to start. Another server may be running on port 8000 — kill it and restart.');
+      _setError('Backend failed to start. All ports 8000-8020 are occupied.');
       _setLoading(false);
       return;
     }
+    // Tell ApiService and WebSocketService which port the backend is running on
+    _api.setPort(_backend.port);
+    _ws?.setPort(_backend.port);
     // Backend is up — trigger model config load
     _modelVm?.loadConfig();
     // Load saved credentials from backend config

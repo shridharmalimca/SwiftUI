@@ -494,4 +494,8 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
 # ── Start ─────────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
-    uvicorn.run("api_server:app", host="127.0.0.1", port=8000, reload=False, log_level="info")
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=8000)
+    args = parser.parse_args()
+    uvicorn.run("api_server:app", host="127.0.0.1", port=args.port, reload=False, log_level="info")

@@ -189,7 +189,7 @@ class _LoginViewState extends State<LoginView> {
   Widget _buildBackendBadge(LoginViewModel vm) {
     final ready  = vm.backendReady;
     final color  = vm.loading ? Colors.orange : (ready ? const Color(0xFF00C897) : Colors.red);
-    final label  = vm.loading ? 'Starting backend…' : (ready ? 'Backend running' : 'Backend offline');
+    final label  = vm.loading ? 'Starting backend…' : (ready ? 'Backend running :${vm.backendPort}' : 'Backend offline');
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
@@ -220,7 +220,7 @@ class _LoginViewState extends State<LoginView> {
       ),
       child: Column(children: [
         const Text(
-          'Backend server could not start. Another process may be using port 8000.',
+          'Backend server could not start. Tried ports 8000–8020.',
           style: TextStyle(color: Colors.redAccent, fontSize: 13),
           textAlign: TextAlign.center,
         ),

@@ -27,7 +27,8 @@ class TradingApp extends StatelessWidget {
     return MultiProvider(
       providers: [
         ChangeNotifierProvider(
-            create: (_) => LoginViewModel(apiService, backendService, modelVm: modelVm)),
+            create: (_) => LoginViewModel(apiService, backendService,
+                modelVm: modelVm, ws: wsService)),
         ChangeNotifierProvider(
             create: (_) => StrategyViewModel(apiService, wsService)),
         ChangeNotifierProvider.value(value: modelVm),

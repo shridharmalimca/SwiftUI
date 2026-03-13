@@ -5,6 +5,7 @@ import '../models/trading_models.dart';
 
 class WebSocketService {
   WebSocketChannel? _channel;
+  int _port = 8000;
   final _candleController  = StreamController<CandleModel>.broadcast();
   final _ltpController     = StreamController<Map<String, dynamic>>.broadcast();
   final _levelsController  = StreamController<LevelsModel>.broadcast();
@@ -17,10 +18,12 @@ class WebSocketService {
 
   bool get isConnected => _channel != null;
 
+  void setPort(int port) => _port = port;
+
   void connect(String symbol, {String exchange = 'NFO', int interval = 15}) {
     disconnect();
     final uri = Uri.parse(
-        'ws://127.0.0.1:8000/ws/live/$symbol?exchange=$exchange&interval=$interval');
+        'ws://127.0.0.1:$_port/ws/live/$symbol?exchange=$exchange&interval=$interval');
     _channel = WebSocketChannel.connect(uri);
     _channel!.stream.listen(
       (data) => _handle(data as String),

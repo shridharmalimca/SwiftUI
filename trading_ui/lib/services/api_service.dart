@@ -3,7 +3,11 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 
 class ApiService {
-  static const String _base = 'http://127.0.0.1:8000';
+  int _port = 8000;
+
+  String get _base => 'http://127.0.0.1:$_port';
+
+  void setPort(int port) => _port = port;
 
   // ── Auth ────────────────────────────────────────────────────────────────────
 

@@ -1,0 +1,391 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../models/trading_models.dart';
+import '../viewmodels/strategy_viewmodel.dart';
+
+class StrategyView extends StatefulWidget {
+  const StrategyView({super.key});
+
+  @override
+  State<StrategyView> createState() => _StrategyViewState();
+}
+
+class _StrategyViewState extends State<StrategyView> {
+  final _symbolCtrl = TextEditingController(text: 'NIFTY');
+
+  @override
+  void dispose() {
+    _symbolCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vm = context.watch<StrategyViewModel>();
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF1A1A2E),
+      body: Column(
+        children: [
+          _buildConfigBar(vm),
+          _buildStatusBar(vm),
+          _buildLevelsRow(vm),
+          Expanded(child: _buildCandleTable(vm)),
+        ],
+      ),
+    );
+  }
+
+  // ── Config Bar ─────────────────────────────────────────────────────────────
+
+  Widget _buildConfigBar(StrategyViewModel vm) => Container(
+        color: const Color(0xFF16213E),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(
+          children: [
+            // Symbol
+            SizedBox(
+              width: 120,
+              child: TextField(
+                controller: _symbolCtrl,
+                style: const TextStyle(color: Colors.white, fontSize: 14),
+                decoration: _inputDeco('Symbol'),
+                onSubmitted: (v) => vm.setSymbol(v),
+              ),
+            ),
+            const SizedBox(width: 8),
+            // Exchange
+            _dropdown<String>(
+              value: vm.exchange,
+              items: const ['NFO', 'NSE', 'BSE'],
+              label: 'Exchange',
+              onChanged: (v) => vm.setExchange(v!),
+            ),
+            const SizedBox(width: 8),
+            // Interval
+            _dropdown<int>(
+              value: vm.interval,
+              items: const [1, 3, 5, 15, 30, 60],
+              label: 'Interval',
+              onChanged: (v) => vm.setInterval(v!),
+              display: (v) => '${v}m',
+            ),
+            const Spacer(),
+            // Action buttons
+            _actionBtn('Load', Icons.refresh, const Color(0xFF387ADF),
+                () { vm.setSymbol(_symbolCtrl.text.trim()); vm.loadCandles(); }),
+            const SizedBox(width: 8),
+            if (vm.liveActive)
+              _actionBtn('Stop Live', Icons.stop, Colors.red.shade700, vm.stopLive)
+            else
+              _actionBtn('Go Live', Icons.stream, const Color(0xFF00C897),
+                  () { vm.setSymbol(_symbolCtrl.text.trim()); vm.startLive(); }),
+          ],
+        ),
+      );
+
+  // ── Status Bar ─────────────────────────────────────────────────────────────
+
+  Widget _buildStatusBar(StrategyViewModel vm) => Container(
+        color: const Color(0xFF0F0F1E),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        child: Row(
+          children: [
+            if (vm.liveActive)
+              const Padding(
+                padding: EdgeInsets.only(right: 8),
+                child: SizedBox(width: 10, height: 10,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF00C897))),
+              ),
+            Expanded(
+              child: Text(vm.statusMsg,
+                  style: const TextStyle(color: Colors.white54, fontSize: 12)),
+            ),
+            if (vm.ltp > 0) ...[
+              Text('LTP: ',
+                  style: const TextStyle(color: Colors.white38, fontSize: 12)),
+              Text(vm.ltp.toStringAsFixed(2),
+                  style: const TextStyle(color: Colors.white, fontSize: 14,
+                      fontWeight: FontWeight.bold)),
+              const SizedBox(width: 8),
+              _zoneBadge(vm.ltpZone, small: true),
+            ],
+          ],
+        ),
+      );
+
+  // ── Camarilla Levels Row ───────────────────────────────────────────────────
+
+  Widget _buildLevelsRow(StrategyViewModel vm) {
+    final lv = vm.levels;
+    if (lv == null) return const SizedBox.shrink();
+
+    final levels = lv.levels;
+    final keyOrder = ['H7', 'H6', 'H5', 'H4', 'H3', 'PP', 'TC', 'BC', 'S3', 'S4', 'S5', 'S6', 'S7'];
+    final bullColor = const Color(0xFF00C897);
+    final bearColor = const Color(0xFFFF5252);
+    final neutColor = Colors.white54;
+
+    Color levelColor(String k) {
+      if (k.startsWith('H')) return bullColor;
+      if (k.startsWith('S')) return bearColor;
+      return neutColor;
+    }
+
+    return Container(
+      color: const Color(0xFF16213E),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text('${lv.symbol}  Camarilla Levels',
+                  style: const TextStyle(color: Colors.white70, fontSize: 12,
+                      fontWeight: FontWeight.w600)),
+              if (lv.expiry.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Text('Exp: ${lv.expiry}',
+                    style: const TextStyle(color: Colors.white38, fontSize: 11)),
+              ],
+            ],
+          ),
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: keyOrder
+                  .where((k) => levels.containsKey(k))
+                  .map((k) => Padding(
+                        padding: const EdgeInsets.only(right: 12),
+                        child: Column(children: [
+                          Text(k,
+                              style: TextStyle(color: levelColor(k),
+                                  fontSize: 11, fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 2),
+                          Text(levels[k]!.toStringAsFixed(2),
+                              style: const TextStyle(color: Colors.white, fontSize: 13)),
+                        ]),
+                      ))
+                  .toList(),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── Candle Table ───────────────────────────────────────────────────────────
+
+  Widget _buildCandleTable(StrategyViewModel vm) {
+    if (vm.loading) {
+      return const Center(
+          child: CircularProgressIndicator(color: Color(0xFF387ADF)));
+    }
+    if (vm.candles.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.bar_chart, color: Colors.white24, size: 64),
+            const SizedBox(height: 16),
+            const Text('No candles loaded',
+                style: TextStyle(color: Colors.white38, fontSize: 16)),
+            const SizedBox(height: 8),
+            const Text('Press Load or Go Live to start',
+                style: TextStyle(color: Colors.white24, fontSize: 13)),
+          ],
+        ),
+      );
+    }
+
+    const cols = ['Time', 'O', 'H', 'L', 'C', 'Trend', 'Zone', 'Signal', 'Strategy', 'Reason'];
+    return Column(
+      children: [
+        // Header
+        _tableRow(
+          cells: cols,
+          header: true,
+        ),
+        const Divider(height: 1, color: Color(0xFF2D3561)),
+        // Rows
+        Expanded(
+          child: ListView.builder(
+            reverse: true,  // newest at top
+            itemCount: vm.candles.length,
+            itemBuilder: (_, i) {
+              final idx = vm.candles.length - 1 - i;
+              return _candleRow(vm.candles[idx]);
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _tableRow({required List<String> cells, bool header = false}) => Container(
+        color: header ? const Color(0xFF0F0F23) : Colors.transparent,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Row(
+          children: [
+            _cell(cells[0], 60,  header: header),   // Time
+            _cell(cells[1], 72,  header: header),   // O
+            _cell(cells[2], 72,  header: header),   // H
+            _cell(cells[3], 72,  header: header),   // L
+            _cell(cells[4], 72,  header: header),   // C
+            _cell(cells[5], 52,  header: header),   // Trend
+            _cell(cells[6], 100, header: header),   // Zone
+            _cell(cells[7], 60,  header: header),   // Signal
+            _cell(cells[8], 88,  header: header),   // Strategy
+            Expanded(child: Text(cells[9],
+                style: TextStyle(
+                    color: header ? Colors.white70 : Colors.white54,
+                    fontSize: header ? 11 : 12,
+                    fontWeight: header ? FontWeight.bold : FontWeight.normal))),
+          ],
+        ),
+      );
+
+  Widget _candleRow(CandleModel c) {
+    final sigColor = _signalColor(c.signal);
+    final trendIcon = c.trend == 'UP' ? '▲' : c.trend == 'DOWN' ? '▼' : '—';
+    final trendColor = c.trend == 'UP'
+        ? const Color(0xFF00C897)
+        : c.trend == 'DOWN'
+            ? const Color(0xFFFF5252)
+            : Colors.white38;
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: const Color(0xFF2D3561).withOpacity(0.3))),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      child: Row(
+        children: [
+          _cell(c.time,                        60),
+          _cell(c.open.toStringAsFixed(2),     72),
+          _cell(c.high.toStringAsFixed(2),     72, color: const Color(0xFF00C897)),
+          _cell(c.low.toStringAsFixed(2),      72, color: const Color(0xFFFF5252)),
+          _cell(c.close.toStringAsFixed(2),    72, bold: true),
+          SizedBox(width: 52, child: Text(trendIcon,
+              style: TextStyle(color: trendColor, fontSize: 13))),
+          SizedBox(width: 100, child: _zoneBadge(c.zone, small: true)),
+          SizedBox(width: 60, child: Text(c.signal,
+              style: TextStyle(color: sigColor, fontSize: 12, fontWeight: FontWeight.bold))),
+          _cell(c.strategy, 88, color: sigColor.withOpacity(0.8)),
+          Expanded(child: Text(c.reason,
+              style: const TextStyle(color: Colors.white54, fontSize: 11),
+              overflow: TextOverflow.ellipsis)),
+        ],
+      ),
+    );
+  }
+
+  Widget _cell(String text, double width, {bool header = false, Color? color, bool bold = false}) =>
+      SizedBox(
+        width: width,
+        child: Text(
+          text,
+          style: TextStyle(
+            color: color ?? (header ? Colors.white70 : Colors.white),
+            fontSize: header ? 11 : 12,
+            fontWeight: (header || bold) ? FontWeight.bold : FontWeight.normal,
+          ),
+          overflow: TextOverflow.ellipsis,
+        ),
+      );
+
+  // ── Helpers ────────────────────────────────────────────────────────────────
+
+  Widget _zoneBadge(String zone, {bool small = false}) {
+    if (zone.isEmpty) return const SizedBox.shrink();
+    final color = zone.startsWith('H') || zone == 'ABOVE_H7'
+        ? const Color(0xFF00C897)
+        : zone.startsWith('S') || zone == 'BELOW_S7'
+            ? const Color(0xFFFF5252)
+            : Colors.white38;
+    final text = zone.replaceAll('_', ' ');
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: small ? 4 : 6, vertical: small ? 2 : 3),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: color.withOpacity(0.3)),
+      ),
+      child: Text(text,
+          style: TextStyle(color: color, fontSize: small ? 9 : 11,
+              fontWeight: FontWeight.w600),
+          overflow: TextOverflow.ellipsis),
+    );
+  }
+
+  Color _signalColor(String signal) {
+    switch (signal) {
+      case 'BUY':  return const Color(0xFF00C897);
+      case 'SELL': return const Color(0xFFFF5252);
+      default:     return Colors.white38;
+    }
+  }
+
+  InputDecoration _inputDeco(String label) => InputDecoration(
+        labelText: label,
+        labelStyle: const TextStyle(color: Colors.white54, fontSize: 12),
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        filled: true,
+        fillColor: const Color(0xFF0F0F1E),
+        border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: const BorderSide(color: Color(0xFF2D3561))),
+        enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: const BorderSide(color: Color(0xFF2D3561))),
+        focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: const BorderSide(color: Color(0xFF387ADF))),
+      );
+
+  Widget _dropdown<T>({
+    required T value,
+    required List<T> items,
+    required String label,
+    required ValueChanged<T?> onChanged,
+    String Function(T)? display,
+  }) =>
+      Container(
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: BoxDecoration(
+          color: const Color(0xFF0F0F1E),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: const Color(0xFF2D3561)),
+        ),
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<T>(
+            value: value,
+            dropdownColor: const Color(0xFF16213E),
+            style: const TextStyle(color: Colors.white, fontSize: 13),
+            items: items
+                .map((v) => DropdownMenuItem<T>(
+                    value: v,
+                    child: Text(display != null ? display(v) : v.toString())))
+                .toList(),
+            onChanged: onChanged,
+          ),
+        ),
+      );
+
+  Widget _actionBtn(String label, IconData icon, Color color, VoidCallback onTap) =>
+      ElevatedButton.icon(
+        onPressed: onTap,
+        icon: Icon(icon, size: 16),
+        label: Text(label, style: const TextStyle(fontSize: 13)),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: color,
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          minimumSize: Size.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        ),
+      );
+}

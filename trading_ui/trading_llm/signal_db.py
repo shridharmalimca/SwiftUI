@@ -1,0 +1,226 @@
+"""
+Signal Logger & Few-Shot Retrieval — Level 1 + Level 2
+
+Level 1: Every generated signal is saved to SQLite (.trading_signals.db).
+         Outcomes (hit_target / hit_stop / expired) are recorded separately.
+
+Level 2: retrieve_similar_setups() finds past signals in the same positional
+         zone and returns them as few-shot examples for the LLM prompt.
+
+CLI usage:
+  python3 signal_db.py list                          # list recent signals
+  python3 signal_db.py outcome <signal_id> <result>  # mark outcome
+    result: hit_target | hit_stop | expired | partial_target
+"""
+
+import json
+import os
+import sqlite3
+import sys
+from datetime import datetime
+from typing import Optional
+
+_DB_FILE = os.path.join(os.path.dirname(__file__), ".trading_signals.db")
+
+
+# ── Schema ─────────────────────────────────────────────────────────────────
+
+def _get_conn() -> sqlite3.Connection:
+    conn = sqlite3.connect(_DB_FILE)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db() -> None:
+    conn = _get_conn()
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS signals (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp       TEXT    NOT NULL,
+            symbol          TEXT    NOT NULL,
+            exchange        TEXT    NOT NULL,
+            ltp             REAL    NOT NULL,
+            zone            TEXT    NOT NULL,
+            prev_high       REAL,
+            prev_low        REAL,
+            prev_close      REAL,
+            r4              REAL,
+            r3              REAL,
+            s3              REAL,
+            s4              REAL,
+            signal          TEXT    NOT NULL,
+            strategy        TEXT,
+            entry           REAL,
+            target          REAL,
+            stop_loss       REAL,
+            risk_reward     TEXT,
+            reasoning       TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS outcomes (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            signal_id   INTEGER NOT NULL REFERENCES signals(id),
+            recorded_at TEXT    NOT NULL,
+            result      TEXT    NOT NULL,
+            pnl_points  REAL,
+            notes       TEXT
+        );
+    """)
+    conn.commit()
+    conn.close()
+
+
+# ── Level 1: Save & Record ──────────────────────────────────────────────────
+
+def save_signal(signal: dict, levels_dict: dict, zone: str, exchange: str) -> int:
+    """Persist a generated signal. Returns the new signal ID."""
+    init_db()
+    conn = _get_conn()
+    cur = conn.execute("""
+        INSERT INTO signals
+          (timestamp, symbol, exchange, ltp, zone,
+           prev_high, prev_low, prev_close, r4, r3, s3, s4,
+           signal, strategy, entry, target, stop_loss, risk_reward, reasoning)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    """, (
+        datetime.now().isoformat(),
+        signal.get("symbol", ""),
+        exchange,
+        signal.get("ltp", 0),
+        zone,
+        levels_dict.get("prev_high"),
+        levels_dict.get("prev_low"),
+        levels_dict.get("prev_close"),
+        levels_dict.get("R4"),
+        levels_dict.get("R3"),
+        levels_dict.get("S3"),
+        levels_dict.get("S4"),
+        signal.get("signal", ""),
+        signal.get("strategy", ""),
+        signal.get("entry"),
+        signal.get("target"),
+        signal.get("stop_loss"),
+        signal.get("risk_reward"),
+        signal.get("reasoning", ""),
+    ))
+    signal_id = cur.lastrowid
+    conn.commit()
+    conn.close()
+    return signal_id
+
+
+def record_outcome(signal_id: int, result: str, pnl_points: Optional[float] = None, notes: str = "") -> None:
+    """Record what actually happened after a signal."""
+    init_db()
+    valid = {"hit_target", "hit_stop", "expired", "partial_target"}
+    if result not in valid:
+        raise ValueError(f"result must be one of: {valid}")
+    conn = _get_conn()
+    conn.execute("""
+        INSERT INTO outcomes (signal_id, recorded_at, result, pnl_points, notes)
+        VALUES (?, ?, ?, ?, ?)
+    """, (signal_id, datetime.now().isoformat(), result, pnl_points, notes))
+    conn.commit()
+    conn.close()
+    print(f"✅  Outcome recorded for signal #{signal_id}: {result}")
+
+
+# ── Level 2: Few-Shot Retrieval ─────────────────────────────────────────────
+
+def retrieve_similar_setups(zone: str, symbol: str, limit: int = 5) -> list[dict]:
+    """
+    Return past signals in the same positional zone that have recorded outcomes.
+    Used to build few-shot examples for the LLM prompt.
+    """
+    init_db()
+    conn = _get_conn()
+    rows = conn.execute("""
+        SELECT s.signal, s.strategy, s.entry, s.target, s.stop_loss,
+               s.risk_reward, s.reasoning, s.ltp, s.symbol,
+               o.result, o.pnl_points
+        FROM signals s
+        JOIN outcomes o ON o.signal_id = s.id
+        WHERE s.zone = ?
+        ORDER BY s.timestamp DESC
+        LIMIT ?
+    """, (zone, limit)).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def build_few_shot_block(zone: str, symbol: str) -> str:
+    """
+    Returns a formatted string of past similar setups to inject into the LLM prompt.
+    Empty string if no history yet.
+    """
+    examples = retrieve_similar_setups(zone, symbol)
+    if not examples:
+        return ""
+
+    lines = ["\n--- HISTORICAL CONTEXT (similar past setups in this zone) ---"]
+    for i, ex in enumerate(examples, 1):
+        outcome_str = ex["result"]
+        if ex["pnl_points"] is not None:
+            outcome_str += f" ({ex['pnl_points']:+.1f} pts)"
+        lines.append(
+            f"{i}. [{ex['symbol']}] {ex['signal']} | {ex['strategy']} | "
+            f"entry={ex['entry']} target={ex['target']} sl={ex['stop_loss']} | "
+            f"Outcome: {outcome_str}"
+        )
+    lines.append("Use this history to calibrate your confidence and targets.\n")
+    return "\n".join(lines)
+
+
+# ── Stats ───────────────────────────────────────────────────────────────────
+
+def print_stats() -> None:
+    init_db()
+    conn = _get_conn()
+    total = conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
+    with_outcome = conn.execute("SELECT COUNT(*) FROM outcomes").fetchone()[0]
+    wins = conn.execute("SELECT COUNT(*) FROM outcomes WHERE result='hit_target'").fetchone()[0]
+    losses = conn.execute("SELECT COUNT(*) FROM outcomes WHERE result='hit_stop'").fetchone()[0]
+
+    print(f"\n{'='*45}")
+    print(f"  📊  Signal History Stats")
+    print(f"{'='*45}")
+    print(f"  Total signals logged : {total}")
+    print(f"  With outcomes        : {with_outcome}")
+    if with_outcome:
+        print(f"  Hit target (wins)    : {wins}  ({wins/with_outcome*100:.0f}%)")
+        print(f"  Hit stop  (losses)   : {losses}  ({losses/with_outcome*100:.0f}%)")
+
+    recent = conn.execute("""
+        SELECT s.id, s.timestamp, s.symbol, s.signal, s.ltp, o.result
+        FROM signals s
+        LEFT JOIN outcomes o ON o.signal_id = s.id
+        ORDER BY s.timestamp DESC LIMIT 10
+    """).fetchall()
+    print(f"\n  {'ID':<4} {'Time':<20} {'Symbol':<12} {'Signal':<6} {'LTP':<10} {'Outcome'}")
+    print(f"  {'-'*65}")
+    for r in recent:
+        print(f"  {r['id']:<4} {r['timestamp'][:19]:<20} {r['symbol']:<12} {r['signal']:<6} {r['ltp']:<10} {r['result'] or '—'}")
+    print(f"{'='*45}\n")
+    conn.close()
+
+
+# ── CLI ─────────────────────────────────────────────────────────────────────
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+
+    if not args or args[0] == "list":
+        print_stats()
+
+    elif args[0] == "outcome":
+        if len(args) < 3:
+            print("Usage: python3 signal_db.py outcome <signal_id> <result> [pnl_points]")
+            print("  result: hit_target | hit_stop | expired | partial_target")
+            sys.exit(1)
+        sid = int(args[1])
+        result = args[2]
+        pnl = float(args[3]) if len(args) > 3 else None
+        record_outcome(sid, result, pnl)
+
+    else:
+        print(__doc__)

@@ -379,7 +379,15 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
     _ws_clients.append(websocket)
 
     try:
-        _require_auth()
+        try:
+            _require_auth()
+        except HTTPException as e:
+            await websocket.send_text(json.dumps({
+                "type": "error",
+                "message": f"Not authenticated: {e.detail}",
+            }))
+            await websocket.close(code=4001, reason="Not authenticated")
+            return
         kite = _kite()
         if exchange.upper() == "NFO" and not any(c.isdigit() for c in symbol):
             fut  = get_near_month_futures(kite, symbol)

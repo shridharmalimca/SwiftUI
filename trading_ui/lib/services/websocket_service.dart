@@ -24,12 +24,20 @@ class WebSocketService {
     disconnect();
     final uri = Uri.parse(
         'ws://127.0.0.1:$_port/ws/live/$symbol?exchange=$exchange&interval=$interval');
-    _channel = WebSocketChannel.connect(uri);
-    _channel!.stream.listen(
-      (data) => _handle(data as String),
-      onError: (e) => _errorController.add(e.toString()),
-      onDone: () => _channel = null,
-    );
+    try {
+      _channel = WebSocketChannel.connect(uri);
+      _channel!.stream.listen(
+        (data) => _handle(data as String),
+        onError: (e) {
+          _errorController.add(e.toString());
+          _channel = null;
+        },
+        onDone: () => _channel = null,
+      );
+    } catch (e) {
+      _errorController.add('WebSocket connection failed: $e');
+      _channel = null;
+    }
   }
 
   void disconnect() {

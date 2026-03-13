@@ -127,6 +127,13 @@ class LoginViewModel extends ChangeNotifier {
     _setLoading(false);
   }
 
+  /// Retry backend connection (e.g., after killing a stale process)
+  Future<void> retryBackend() async {
+    _clearError();
+    _backendReady = false;
+    await _init();
+  }
+
   Future<void> logout() async {
     _setLoading(true);
     try {

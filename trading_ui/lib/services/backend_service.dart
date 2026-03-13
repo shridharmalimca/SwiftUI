@@ -14,6 +14,8 @@ class BackendService {
   /// Start uvicorn. Returns when server is ready (or times out after 15s).
   Future<bool> start() async {
     if (_running) return true;
+    // Reset in case of retry
+    _running = false;
 
     // Check if an existing server is already running on port 8000
     if (await _isPortOpen()) {

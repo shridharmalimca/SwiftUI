@@ -209,19 +209,31 @@ class _LoginViewState extends State<LoginView> {
     );
   }
 
-  Widget _buildBackendError() => Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.red.withOpacity(0.1),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Colors.red.withOpacity(0.3)),
-        ),
-        child: const Text(
-          'Backend server could not start. Please ensure Python 3 and required packages are installed.',
+  Widget _buildBackendError() {
+    final vm = context.read<LoginViewModel>();
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.red.withOpacity(0.1),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.red.withOpacity(0.3)),
+      ),
+      child: Column(children: [
+        const Text(
+          'Backend server could not start. Another process may be using port 8000.',
           style: TextStyle(color: Colors.redAccent, fontSize: 13),
           textAlign: TextAlign.center,
         ),
-      );
+        const SizedBox(height: 12),
+        _buildButton(
+          label: 'Retry Connection',
+          icon: Icons.refresh,
+          color: Colors.orange.shade700,
+          onTap: vm.loading ? null : vm.retryBackend,
+        ),
+      ]),
+    );
+  }
 
   Widget _buildLoggedInCard(LoginViewModel vm) => _buildCard(children: [
         Row(

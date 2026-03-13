@@ -8,7 +8,8 @@ class ApiService {
   // ── Auth ────────────────────────────────────────────────────────────────────
 
   Future<Map<String, dynamic>> getCredentials() async {
-    final r = await http.get(Uri.parse('$_base/auth/credentials'));
+    final r = await http.get(Uri.parse('$_base/auth/credentials'))
+        .timeout(const Duration(seconds: 5));
     return _parse(r);
   }
 
@@ -34,7 +35,8 @@ class ApiService {
   }
 
   Future<Map<String, dynamic>> getAuthStatus() async {
-    final r = await http.get(Uri.parse('$_base/auth/status'));
+    final r = await http.get(Uri.parse('$_base/auth/status'))
+        .timeout(const Duration(seconds: 10));
     return _parse(r);
   }
 

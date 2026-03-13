@@ -188,16 +188,17 @@ def complete_login(body: CompleteLogin):
 
 @app.get("/auth/status")
 def auth_status():
-    if _state["logged_in"] and _state["access_token"]:
-        # Try to fetch profile to verify token is still valid
+    if _state["access_token"]:
         try:
             k = _kite()
             profile = k.profile()
             _state["user_name"] = profile.get("user_name", "")
+            _state["logged_in"] = True
             return {"logged_in": True, "user_name": _state["user_name"]}
-        except Exception:
+        except Exception as e:
             _state["logged_in"] = False
             _state["access_token"] = ""
+            return {"logged_in": False, "user_name": "", "error": "Session expired: %s" % str(e)}
     return {"logged_in": False, "user_name": ""}
 
 

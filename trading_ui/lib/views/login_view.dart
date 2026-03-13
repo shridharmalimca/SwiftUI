@@ -16,29 +16,35 @@ class _LoginViewState extends State<LoginView> {
   final _reqTokenCtrl  = TextEditingController();
   bool _secretVisible  = false;
   bool _tokenVisible   = false;
-  bool _initialSynced  = false;
 
   @override
   void initState() {
     super.initState();
-    final vm = context.read<LoginViewModel>();
-    vm.addListener(_syncFromViewModel);
+    // Sync fields after first frame (ViewModel may already have data)
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncFields());
+    // Also listen for future updates (e.g., init completes after widget created)
+    context.read<LoginViewModel>().addListener(_syncFields);
   }
 
-  void _syncFromViewModel() {
-    if (_initialSynced) return;
+  void _syncFields() {
+    if (!mounted) return;
     final vm = context.read<LoginViewModel>();
     if (vm.loading) return;
-    // One-time sync when backend finishes loading credentials
-    _initialSynced = true;
-    _apiKeyCtrl.text = vm.auth.apiKey;
-    _secretCtrl.text = vm.auth.apiSecret;
-    _tokenCtrl.text  = vm.auth.accessToken;
+    // Only update if fields are still empty and ViewModel has data
+    if (_apiKeyCtrl.text.isEmpty && vm.auth.apiKey.isNotEmpty) {
+      _apiKeyCtrl.text = vm.auth.apiKey;
+    }
+    if (_secretCtrl.text.isEmpty && vm.auth.apiSecret.isNotEmpty) {
+      _secretCtrl.text = vm.auth.apiSecret;
+    }
+    if (_tokenCtrl.text.isEmpty && vm.auth.accessToken.isNotEmpty) {
+      _tokenCtrl.text = vm.auth.accessToken;
+    }
   }
 
   @override
   void dispose() {
-    context.read<LoginViewModel>().removeListener(_syncFromViewModel);
+    context.read<LoginViewModel>().removeListener(_syncFields);
     _apiKeyCtrl.dispose();
     _secretCtrl.dispose();
     _tokenCtrl.dispose();

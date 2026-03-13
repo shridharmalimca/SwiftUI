@@ -53,14 +53,25 @@ class LoginViewModel extends ChangeNotifier {
       );
     }
 
-    // Check if already logged in
-    try {
-      final status = await _api.getAuthStatus();
-      if (status['logged_in'] == true) {
-        _auth  = _auth.copyWith(loggedIn: true, userName: status['user_name'] ?? '');
-        _step  = LoginStep.loggedIn;
+    // Check if already logged in (use access_token from backend)
+    if (_auth.accessToken.isNotEmpty) {
+      try {
+        final status = await _api.getAuthStatus();
+        if (status['logged_in'] == true) {
+          _auth = _auth.copyWith(loggedIn: true, userName: status['user_name'] ?? '');
+          _step = LoginStep.loggedIn;
+        } else {
+          final err = status['error'] ?? '';
+          if (err.isNotEmpty) {
+            _setError(err);
+          } else {
+            _setError('Session expired. Please re-authenticate.');
+          }
+        }
+      } catch (e) {
+        _setError('Auth check failed: $e');
       }
-    } catch (_) {}
+    }
     _setLoading(false);
   }
 

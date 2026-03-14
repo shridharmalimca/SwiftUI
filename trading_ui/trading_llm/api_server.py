@@ -377,17 +377,37 @@ def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels,
     if sig in ("BUY", "SELL"):
         confidence = 50  # base
 
-        # 1. VWAP alignment (+15 / -15)
+        # 1. Distance-aware VWAP filter
+        #    Near VWAP (<0.3%): neutral, moderate (0.3-1%): best directional,
+        #    Far (>1%): overextended — mean reversion likely
         if vwap_val > 0:
-            if (sig == "BUY" and close > vwap_val) or \
-               (sig == "SELL" and close < vwap_val):
-                confidence += 15
-                tag = "above" if close > vwap_val else "below"
-                filters.append(f"✓ {tag} VWAP ({vwap_val:.0f})")
+            vwap_dist_pct = abs(close - vwap_val) / vwap_val * 100
+            above_vwap = close > vwap_val
+            aligned = (sig == "BUY" and above_vwap) or (sig == "SELL" and not above_vwap)
+            tag = "above" if above_vwap else "below"
+
+            if vwap_dist_pct < 0.3:
+                # Too close to VWAP — no meaningful bias
+                confidence += 0
+                filters.append(f"~ near VWAP ({vwap_val:.0f}, {vwap_dist_pct:.1f}%)")
+            elif vwap_dist_pct <= 1.0:
+                # Sweet spot — moderate distance
+                if aligned:
+                    confidence += 15
+                    filters.append(f"✓ {tag} VWAP ({vwap_val:.0f}, {vwap_dist_pct:.1f}%)")
+                else:
+                    confidence -= 15
+                    filters.append(f"✗ {tag} VWAP ({vwap_val:.0f}, {vwap_dist_pct:.1f}%)")
             else:
-                confidence -= 15
-                tag = "above" if close > vwap_val else "below"
-                filters.append(f"✗ {tag} VWAP ({vwap_val:.0f})")
+                # Overextended — mean reversion risk
+                if aligned:
+                    # BUY far above VWAP or SELL far below → risky, reduce boost
+                    confidence -= 5
+                    filters.append(f"⚠ stretched {tag} VWAP ({vwap_val:.0f}, {vwap_dist_pct:.1f}%)")
+                else:
+                    # BUY far below VWAP or SELL far above → reversal setup, less penalty
+                    confidence -= 5
+                    filters.append(f"⚠ {tag} VWAP ({vwap_val:.0f}, {vwap_dist_pct:.1f}%) snap-back risk")
 
         # 2. Trend alignment (+15 / -10)
         if trend == "UP" and sig == "BUY":

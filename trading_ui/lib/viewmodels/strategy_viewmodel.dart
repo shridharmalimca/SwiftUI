@@ -149,7 +149,7 @@ class StrategyViewModel extends ChangeNotifier {
   }
 
   void stopLive() {
-    _ws.disconnect();
+    _ws.disconnect(shouldReconnect: false);
     _cancelSubs();
     _liveActive = false;
     _statusMsg  = 'Live feed stopped';

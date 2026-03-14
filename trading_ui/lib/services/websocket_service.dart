@@ -11,6 +11,15 @@ class WebSocketService {
   final _levelsController  = StreamController<LevelsModel>.broadcast();
   final _errorController   = StreamController<String>.broadcast();
 
+  // Reconnect state
+  String? _lastSymbol;
+  String  _lastExchange = 'NFO';
+  int     _lastInterval = 15;
+  int     _reconnectAttempts = 0;
+  Timer?  _reconnectTimer;
+  static const _maxReconnectAttempts = 5;
+  static const _reconnectBaseDelay = Duration(seconds: 3);
+
   Stream<CandleModel>           get candleStream  => _candleController.stream;
   Stream<Map<String, dynamic>>  get ltpStream     => _ltpController.stream;
   Stream<LevelsModel>           get levelsStream  => _levelsController.stream;
@@ -21,34 +30,69 @@ class WebSocketService {
   void setPort(int port) => _port = port;
 
   void connect(String symbol, {String exchange = 'NFO', int interval = 15}) {
-    disconnect();
+    _lastSymbol   = symbol;
+    _lastExchange = exchange;
+    _lastInterval = interval;
+    _reconnectAttempts = 0;
+    _reconnectTimer?.cancel();
+    _doConnect(symbol, exchange: exchange, interval: interval);
+  }
+
+  void _doConnect(String symbol, {String exchange = 'NFO', int interval = 15}) {
+    disconnect(shouldReconnect: false);
     final uri = Uri.parse(
         'ws://127.0.0.1:$_port/ws/live/$symbol?exchange=$exchange&interval=$interval');
     try {
       final ch = WebSocketChannel.connect(uri);
       _channel = ch;
 
-      // Wait for the underlying connection to complete before listening
       ch.ready.then((_) {
+        _reconnectAttempts = 0;
         ch.stream.listen(
           (data) => _handle(data as String),
           onError: (e) {
             _errorController.add(e.toString());
             _channel = null;
+            _scheduleReconnect();
           },
-          onDone: () => _channel = null,
+          onDone: () {
+            _channel = null;
+            _scheduleReconnect();
+          },
         );
       }).catchError((e) {
         _errorController.add('WebSocket connection failed: $e');
         _channel = null;
+        _scheduleReconnect();
       });
     } catch (e) {
       _errorController.add('WebSocket connection failed: $e');
       _channel = null;
+      _scheduleReconnect();
     }
   }
 
-  void disconnect() {
+  void _scheduleReconnect() {
+    if (_lastSymbol == null) return;
+    if (_reconnectAttempts >= _maxReconnectAttempts) {
+      _errorController.add('WebSocket: max reconnect attempts reached');
+      return;
+    }
+    _reconnectAttempts++;
+    final delay = _reconnectBaseDelay * _reconnectAttempts;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = Timer(delay, () {
+      if (_lastSymbol != null && _channel == null) {
+        _doConnect(_lastSymbol!, exchange: _lastExchange, interval: _lastInterval);
+      }
+    });
+  }
+
+  void disconnect({bool shouldReconnect = true}) {
+    if (!shouldReconnect) {
+      _lastSymbol = null;
+      _reconnectTimer?.cancel();
+    }
     _channel?.sink.close();
     _channel = null;
   }
@@ -67,6 +111,10 @@ class WebSocketService {
       case 'ltp':
         _ltpController.add(msg);
         break;
+      case 'ping':
+        // Respond to server ping to keep connection alive
+        try { _channel?.sink.add(jsonEncode({'type': 'pong'})); } catch (_) {}
+        break;
       case 'error':
         _errorController.add(msg['message'] ?? 'WebSocket error');
         break;
@@ -74,7 +122,8 @@ class WebSocketService {
   }
 
   void dispose() {
-    disconnect();
+    disconnect(shouldReconnect: false);
+    _reconnectTimer?.cancel();
     _candleController.close();
     _ltpController.close();
     _levelsController.close();

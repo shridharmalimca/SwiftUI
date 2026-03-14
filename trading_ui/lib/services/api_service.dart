@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 
 class ApiService {
   int _port = 8000;
+  static const _defaultTimeout = Duration(seconds: 15);
 
   String get _base => 'http://127.0.0.1:$_port';
 
@@ -27,14 +28,16 @@ class ApiService {
   }
 
   Future<Map<String, dynamic>> openLogin() async {
-    final r = await http.post(Uri.parse('$_base/auth/login'));
+    final r = await http.post(Uri.parse('$_base/auth/login'))
+        .timeout(_defaultTimeout);
     return _parse(r);
   }
 
   Future<Map<String, dynamic>> completeLogin(String requestToken) async {
     final r = await http.post(Uri.parse('$_base/auth/complete'),
         headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'request_token': requestToken}));
+        body: jsonEncode({'request_token': requestToken}))
+        .timeout(_defaultTimeout);
     return _parse(r);
   }
 
@@ -45,14 +48,16 @@ class ApiService {
   }
 
   Future<Map<String, dynamic>> logout() async {
-    final r = await http.post(Uri.parse('$_base/auth/logout'));
+    final r = await http.post(Uri.parse('$_base/auth/logout'))
+        .timeout(_defaultTimeout);
     return _parse(r);
   }
 
   // ── Market Data ─────────────────────────────────────────────────────────────
 
   Future<Map<String, dynamic>> getLevels(String symbol, {String exchange = 'NFO'}) async {
-    final r = await http.get(Uri.parse('$_base/levels/$symbol?exchange=$exchange'));
+    final r = await http.get(Uri.parse('$_base/levels/$symbol?exchange=$exchange'))
+        .timeout(_defaultTimeout);
     return _parse(r);
   }
 
@@ -60,27 +65,31 @@ class ApiService {
       {String exchange = 'NFO', int interval = 15, String? date}) async {
     var url = '$_base/candles/$symbol?exchange=$exchange&interval=$interval';
     if (date != null) url += '&date=$date';
-    final r = await http.get(Uri.parse(url));
+    final r = await http.get(Uri.parse(url))
+        .timeout(const Duration(seconds: 30));
     return _parse(r);
   }
 
   // ── Signal History ───────────────────────────────────────────────────────────
 
   Future<Map<String, dynamic>> getSignalHistory() async {
-    final r = await http.get(Uri.parse('$_base/signals/history'));
+    final r = await http.get(Uri.parse('$_base/signals/history'))
+        .timeout(_defaultTimeout);
     return _parse(r);
   }
 
   Future<void> recordOutcome(int signalId, String result, {double? pnlPoints, String? notes}) async {
     await http.post(Uri.parse('$_base/signals/$signalId/outcome'),
         headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'result': result, 'pnl_points': pnlPoints, 'notes': notes}));
+        body: jsonEncode({'result': result, 'pnl_points': pnlPoints, 'notes': notes}))
+        .timeout(_defaultTimeout);
   }
 
   Future<void> updateOutcome(int signalId, String result, {double? pnlPoints, String? notes}) async {
     await http.put(Uri.parse('$_base/signals/$signalId/outcome'),
         headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'result': result, 'pnl_points': pnlPoints, 'notes': notes}));
+        body: jsonEncode({'result': result, 'pnl_points': pnlPoints, 'notes': notes}))
+        .timeout(_defaultTimeout);
   }
 
   // ── Model Config ──────────────────────────────────────────────────────────────
@@ -152,7 +161,8 @@ class ApiService {
   Future<void> confirmLabel(int labelId, bool correct, {String notes = ''}) async {
     await http.post(Uri.parse('$_base/price-action/labels/$labelId/confirm'),
         headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'correct': correct, 'notes': notes}));
+        body: jsonEncode({'correct': correct, 'notes': notes}))
+        .timeout(_defaultTimeout);
   }
 
   Future<Map<String, dynamic>> getAllLabels({String symbol = '',
@@ -177,11 +187,13 @@ class ApiService {
     if (userNotes != null) body['user_notes'] = userNotes;
     await http.put(Uri.parse('$_base/price-action/labels/$labelId'),
         headers: {'Content-Type': 'application/json'},
-        body: jsonEncode(body));
+        body: jsonEncode(body))
+        .timeout(_defaultTimeout);
   }
 
   Future<void> deleteLabel(int labelId) async {
-    await http.delete(Uri.parse('$_base/price-action/labels/$labelId'));
+    await http.delete(Uri.parse('$_base/price-action/labels/$labelId'))
+        .timeout(_defaultTimeout);
   }
 
   // ── Health ───────────────────────────────────────────────────────────────────

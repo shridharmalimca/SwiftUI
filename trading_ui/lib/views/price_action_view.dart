@@ -606,6 +606,10 @@ class _PriceActionViewState extends State<PriceActionView> {
         return Colors.blueGrey;
       case 'PULLBACK':
         return Colors.amber;
+      case 'TOUCH_REVERSAL':
+        return Colors.deepPurple;
+      case 'MOMENTUM_BREAK':
+        return const Color(0xFFE91E63);
       default:
         return Colors.white38;
     }

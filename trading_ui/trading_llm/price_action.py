@@ -9,6 +9,7 @@ Analyses intraday candles against Camarilla pivot levels to detect:
   - CONSOLIDATION (price ranges near a level for several candles)
   - PULLBACK (retracement in trend before continuation)
   - TOUCH_REVERSAL (price wicks into a level but closes away — reversal signal)
+  - MOMENTUM_BREAK (3-candle confirmation: prev momentum + level break + continuation)
 
 Each detected pattern is returned as a structured label with:
   type, level_name, level_price, candle_index, confidence, description
@@ -25,7 +26,7 @@ import indicators
 @dataclass
 class PriceActionLabel:
     type: str               # BREAKOUT, BREAKDOWN, RETEST, FALSE_BREAKOUT, FALSE_BREAKDOWN,
-                            # SR_FLIP, CONSOLIDATION, PULLBACK, TOUCH_REVERSAL
+                            # SR_FLIP, CONSOLIDATION, PULLBACK, TOUCH_REVERSAL, MOMENTUM_BREAK
     level_name: str         # e.g. "S4", "H3", "VWAP"
     level_price: float      # the actual price of the level
     candle_index: int       # index in the candles list where pattern was detected
@@ -476,6 +477,122 @@ def detect_touch_reversals(candles: List[dict], levels: dict,
     return labels
 
 
+def detect_momentum_breaks(candles: List[dict], levels: dict,
+                           atr_val: float) -> List[PriceActionLabel]:
+    """
+    Detect high-probability momentum continuation at Camarilla levels.
+
+    SELL signal: prev candle bearish + current closes below S-level + next candle continues down.
+    BUY signal:  prev candle bullish + current closes above H-level + next candle continues up.
+
+    Signal triggers on the confirming (3rd) candle close.
+    Confidence based on candle body sizes, distance from level, and consistency.
+    """
+    labels = []
+    level_map = _get_level_map(levels)
+    buffer = atr_val * 0.05
+    # Track which levels have already triggered to avoid repetition
+    triggered_sell = set()  # level names already triggered as SELL
+    triggered_buy = set()   # level names already triggered as BUY
+
+    for lname, lprice in level_map:
+        is_resistance = lname.startswith("H") or lname == "TC"
+        is_support = lname.startswith("S") or lname == "BC"
+
+        for i in range(2, len(candles)):
+            prev = candles[i - 2]
+            brk  = candles[i - 1]  # the candle that breaks the level
+            conf = candles[i]      # confirming candle
+
+            prev_body = prev["close"] - prev["open"]
+            brk_body  = brk["close"] - brk["open"]
+            conf_body = conf["close"] - conf["open"]
+            prev_bearish = prev["close"] < prev["open"]
+            prev_bullish = prev["close"] > prev["open"]
+            brk_bearish  = brk["close"] < brk["open"]
+            brk_bullish  = brk["close"] > brk["open"]
+
+            # ── SELL: bearish momentum through support ──
+            if is_support and lname not in triggered_sell and prev_bearish and brk["close"] < lprice - buffer:
+                # Confirming candle must continue lower
+                if conf["close"] < brk["close"] and conf["close"] < conf["open"]:
+                    dist_from_level = lprice - conf["close"]
+                    score = 0.65
+                    # Bigger body on break candle → more conviction
+                    if abs(brk_body) > atr_val * 0.3:
+                        score += 0.05
+                    # Bigger body on confirming candle
+                    if abs(conf_body) > atr_val * 0.25:
+                        score += 0.05
+                    # Larger distance from level
+                    if dist_from_level > atr_val * 0.3:
+                        score += 0.05
+                    # Previous candle also had strong body
+                    if abs(prev_body) > atr_val * 0.25:
+                        score += 0.05
+                    # All 3 candles closing progressively lower
+                    if conf["close"] < brk["close"] < prev["close"]:
+                        score += 0.05
+                    score = round(min(max(score, 0.6), 0.95), 2)
+
+                    pct_from_level = abs(dist_from_level / lprice) * 100
+
+                    labels.append(PriceActionLabel(
+                        type="MOMENTUM_BREAK",
+                        level_name=lname,
+                        level_price=lprice,
+                        candle_index=i,
+                        candle_time=_candle_datetime(conf),
+                        price_at_detection=conf["close"],
+                        confidence=score,
+                        description=(
+                            f"SELL — 3-candle bearish momentum through {lname} ({lprice:.2f}): "
+                            f"prev bearish → broke below → confirmed. "
+                            f"Price {dist_from_level:.1f}pts ({pct_from_level:.2f}%) below level"
+                        ),
+                        direction="DOWN",
+                    ))
+                    triggered_sell.add(lname)
+
+            # ── BUY: bullish momentum through resistance ──
+            if is_resistance and lname not in triggered_buy and prev_bullish and brk["close"] > lprice + buffer:
+                if conf["close"] > brk["close"] and conf["close"] > conf["open"]:
+                    dist_from_level = conf["close"] - lprice
+                    score = 0.65
+                    if abs(brk_body) > atr_val * 0.3:
+                        score += 0.05
+                    if abs(conf_body) > atr_val * 0.25:
+                        score += 0.05
+                    if dist_from_level > atr_val * 0.3:
+                        score += 0.05
+                    if abs(prev_body) > atr_val * 0.25:
+                        score += 0.05
+                    if conf["close"] > brk["close"] > prev["close"]:
+                        score += 0.05
+                    score = round(min(max(score, 0.6), 0.95), 2)
+
+                    pct_from_level = abs(dist_from_level / lprice) * 100
+
+                    labels.append(PriceActionLabel(
+                        type="MOMENTUM_BREAK",
+                        level_name=lname,
+                        level_price=lprice,
+                        candle_index=i,
+                        candle_time=_candle_datetime(conf),
+                        price_at_detection=conf["close"],
+                        confidence=score,
+                        description=(
+                            f"BUY — 3-candle bullish momentum through {lname} ({lprice:.2f}): "
+                            f"prev bullish → broke above → confirmed. "
+                            f"Price {dist_from_level:.1f}pts ({pct_from_level:.2f}%) above level"
+                        ),
+                        direction="UP",
+                    ))
+                    triggered_buy.add(lname)
+
+    return labels
+
+
 def compute_zone_stats(candles: List[dict], levels: dict,
                        atr_val: float) -> dict:
     """
@@ -563,8 +680,9 @@ def analyse(candles: List[dict], levels: dict,
     consolidations = detect_consolidation(candles, augmented_levels, atr_val)
     pullbacks = detect_pullbacks(candles, atr_val)
     touch_reversals = detect_touch_reversals(candles, augmented_levels, atr_val)
+    momentum_breaks = detect_momentum_breaks(candles, augmented_levels, atr_val)
 
-    all_labels = breakouts + retests + sr_flips + consolidations + pullbacks + touch_reversals
+    all_labels = breakouts + retests + sr_flips + consolidations + pullbacks + touch_reversals + momentum_breaks
     # Sort by candle index (chronological)
     all_labels.sort(key=lambda l: l.candle_index)
 
@@ -580,6 +698,7 @@ def analyse(candles: List[dict], levels: dict,
     n_consol = sum(1 for l in all_labels if l.type == "CONSOLIDATION")
     n_pullbacks = sum(1 for l in all_labels if l.type == "PULLBACK")
     n_touch_rev = sum(1 for l in all_labels if l.type == "TOUCH_REVERSAL")
+    n_momentum = sum(1 for l in all_labels if l.type == "MOMENTUM_BREAK")
 
     if n_breakouts:
         summary_parts.append(f"{n_breakouts} breakout/breakdown(s)")
@@ -595,6 +714,8 @@ def analyse(candles: List[dict], levels: dict,
         summary_parts.append(f"{n_pullbacks} pullback(s)")
     if n_touch_rev:
         summary_parts.append(f"{n_touch_rev} touch reversal(s)")
+    if n_momentum:
+        summary_parts.append(f"{n_momentum} momentum break(s)")
 
     summary = f"Detected {len(all_labels)} patterns: " + ", ".join(summary_parts) if summary_parts else "No significant patterns detected"
 

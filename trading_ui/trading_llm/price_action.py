@@ -482,113 +482,118 @@ def detect_momentum_breaks(candles: List[dict], levels: dict,
     """
     Detect high-probability momentum continuation at Camarilla levels.
 
-    SELL signal: prev candle bearish + current closes below S-level + next candle continues down.
-    BUY signal:  prev candle bullish + current closes above H-level + next candle continues up.
+    SELL signal: prev candle bearish + current closes below S-level → signal on break candle.
+    BUY signal:  prev candle bullish + current closes above H-level → signal on break candle.
 
-    Signal triggers on the confirming (3rd) candle close.
-    Confidence based on candle body sizes, distance from level, and consistency.
+    Signal triggers on the BREAK candle close (2nd candle).
+    If next candle confirms continuation, confidence is boosted.
     """
     labels = []
     level_map = _get_level_map(levels)
     buffer = atr_val * 0.05
-    # Track which levels have already triggered to avoid repetition
-    triggered_sell = set()  # level names already triggered as SELL
-    triggered_buy = set()   # level names already triggered as BUY
+    triggered_sell = set()
+    triggered_buy = set()
 
     for lname, lprice in level_map:
         is_resistance = lname.startswith("H") or lname == "TC"
         is_support = lname.startswith("S") or lname == "BC"
 
-        for i in range(2, len(candles)):
-            prev = candles[i - 2]
-            brk  = candles[i - 1]  # the candle that breaks the level
-            conf = candles[i]      # confirming candle
+        for i in range(1, len(candles)):
+            prev = candles[i - 1]
+            brk  = candles[i]      # the candle that breaks the level
 
             prev_body = prev["close"] - prev["open"]
             brk_body  = brk["close"] - brk["open"]
-            conf_body = conf["close"] - conf["open"]
             prev_bearish = prev["close"] < prev["open"]
             prev_bullish = prev["close"] > prev["open"]
-            brk_bearish  = brk["close"] < brk["open"]
-            brk_bullish  = brk["close"] > brk["open"]
 
             # ── SELL: bearish momentum through support ──
             if is_support and lname not in triggered_sell and prev_bearish and brk["close"] < lprice - buffer:
-                # Confirming candle must continue lower
-                if conf["close"] < brk["close"] and conf["close"] < conf["open"]:
-                    dist_from_level = lprice - conf["close"]
-                    score = 0.65
-                    # Bigger body on break candle → more conviction
-                    if abs(brk_body) > atr_val * 0.3:
-                        score += 0.05
-                    # Bigger body on confirming candle
-                    if abs(conf_body) > atr_val * 0.25:
-                        score += 0.05
-                    # Larger distance from level
-                    if dist_from_level > atr_val * 0.3:
-                        score += 0.05
-                    # Previous candle also had strong body
-                    if abs(prev_body) > atr_val * 0.25:
-                        score += 0.05
-                    # All 3 candles closing progressively lower
-                    if conf["close"] < brk["close"] < prev["close"]:
-                        score += 0.05
-                    score = round(min(max(score, 0.6), 0.95), 2)
+                dist_from_level = lprice - brk["close"]
+                score = 0.65
+                # Strong body on break candle
+                if abs(brk_body) > atr_val * 0.3:
+                    score += 0.05
+                # Strong body on prev candle
+                if abs(prev_body) > atr_val * 0.25:
+                    score += 0.05
+                # Break candle also bearish (close < open)
+                if brk["close"] < brk["open"]:
+                    score += 0.05
+                # Progressive closes: break lower than prev
+                if brk["close"] < prev["close"]:
+                    score += 0.05
+                # Distance from level
+                if dist_from_level > atr_val * 0.2:
+                    score += 0.05
+                # Next candle confirms continuation → big confidence boost
+                if i + 1 < len(candles):
+                    nxt = candles[i + 1]
+                    if nxt["close"] < brk["close"] and nxt["close"] < nxt["open"]:
+                        score += 0.1
+                score = round(min(max(score, 0.6), 0.95), 2)
 
-                    pct_from_level = abs(dist_from_level / lprice) * 100
+                pct_from_level = abs(dist_from_level / lprice) * 100
+                confirmed = i + 1 < len(candles) and candles[i + 1]["close"] < brk["close"]
 
-                    labels.append(PriceActionLabel(
-                        type="MOMENTUM_BREAK",
-                        level_name=lname,
-                        level_price=lprice,
-                        candle_index=i,
-                        candle_time=_candle_datetime(conf),
-                        price_at_detection=conf["close"],
-                        confidence=score,
-                        description=(
-                            f"SELL — 3-candle bearish momentum through {lname} ({lprice:.2f}): "
-                            f"prev bearish → broke below → confirmed. "
-                            f"Price {dist_from_level:.1f}pts ({pct_from_level:.2f}%) below level"
-                        ),
-                        direction="DOWN",
-                    ))
-                    triggered_sell.add(lname)
+                labels.append(PriceActionLabel(
+                    type="MOMENTUM_BREAK",
+                    level_name=lname,
+                    level_price=lprice,
+                    candle_index=i,
+                    candle_time=_candle_datetime(brk),
+                    price_at_detection=brk["close"],
+                    confidence=score,
+                    description=(
+                        f"SELL — bearish momentum through {lname} ({lprice:.2f}): "
+                        f"prev bearish → broke below on close. "
+                        f"Price {dist_from_level:.1f}pts ({pct_from_level:.2f}%) below level"
+                        f"{' ✓ next candle confirmed' if confirmed else ''}"
+                    ),
+                    direction="DOWN",
+                ))
+                triggered_sell.add(lname)
 
             # ── BUY: bullish momentum through resistance ──
             if is_resistance and lname not in triggered_buy and prev_bullish and brk["close"] > lprice + buffer:
-                if conf["close"] > brk["close"] and conf["close"] > conf["open"]:
-                    dist_from_level = conf["close"] - lprice
-                    score = 0.65
-                    if abs(brk_body) > atr_val * 0.3:
-                        score += 0.05
-                    if abs(conf_body) > atr_val * 0.25:
-                        score += 0.05
-                    if dist_from_level > atr_val * 0.3:
-                        score += 0.05
-                    if abs(prev_body) > atr_val * 0.25:
-                        score += 0.05
-                    if conf["close"] > brk["close"] > prev["close"]:
-                        score += 0.05
-                    score = round(min(max(score, 0.6), 0.95), 2)
+                dist_from_level = brk["close"] - lprice
+                score = 0.65
+                if abs(brk_body) > atr_val * 0.3:
+                    score += 0.05
+                if abs(prev_body) > atr_val * 0.25:
+                    score += 0.05
+                if brk["close"] > brk["open"]:
+                    score += 0.05
+                if brk["close"] > prev["close"]:
+                    score += 0.05
+                if dist_from_level > atr_val * 0.2:
+                    score += 0.05
+                if i + 1 < len(candles):
+                    nxt = candles[i + 1]
+                    if nxt["close"] > brk["close"] and nxt["close"] > nxt["open"]:
+                        score += 0.1
+                score = round(min(max(score, 0.6), 0.95), 2)
 
-                    pct_from_level = abs(dist_from_level / lprice) * 100
+                pct_from_level = abs(dist_from_level / lprice) * 100
+                confirmed = i + 1 < len(candles) and candles[i + 1]["close"] > brk["close"]
 
-                    labels.append(PriceActionLabel(
-                        type="MOMENTUM_BREAK",
-                        level_name=lname,
-                        level_price=lprice,
-                        candle_index=i,
-                        candle_time=_candle_datetime(conf),
-                        price_at_detection=conf["close"],
-                        confidence=score,
-                        description=(
-                            f"BUY — 3-candle bullish momentum through {lname} ({lprice:.2f}): "
-                            f"prev bullish → broke above → confirmed. "
-                            f"Price {dist_from_level:.1f}pts ({pct_from_level:.2f}%) above level"
-                        ),
-                        direction="UP",
-                    ))
-                    triggered_buy.add(lname)
+                labels.append(PriceActionLabel(
+                    type="MOMENTUM_BREAK",
+                    level_name=lname,
+                    level_price=lprice,
+                    candle_index=i,
+                    candle_time=_candle_datetime(brk),
+                    price_at_detection=brk["close"],
+                    confidence=score,
+                    description=(
+                        f"BUY — bullish momentum through {lname} ({lprice:.2f}): "
+                        f"prev bullish → broke above on close. "
+                        f"Price {dist_from_level:.1f}pts ({pct_from_level:.2f}%) above level"
+                        f"{' ✓ next candle confirmed' if confirmed else ''}"
+                    ),
+                    direction="UP",
+                ))
+                triggered_buy.add(lname)
 
     return labels
 

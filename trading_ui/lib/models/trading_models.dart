@@ -16,6 +16,7 @@ class CandleModel {
   final String flow;
   final int strongScore;
   final String strongSignal;
+  final String oiSignal;
   final int? signalId;
 
   const CandleModel({
@@ -36,6 +37,7 @@ class CandleModel {
     this.flow = '—',
     this.strongScore = 0,
     this.strongSignal = '',
+    this.oiSignal = '—',
     this.signalId,
   });
 
@@ -57,6 +59,7 @@ class CandleModel {
         flow:         j['flow'] ?? '—',
         strongScore:  (j['strong_score'] ?? 0).toInt(),
         strongSignal: j['strong_signal'] ?? '',
+        oiSignal:     j['oi_signal'] ?? '—',
         signalId:     j['signal_id'],
       );
 }

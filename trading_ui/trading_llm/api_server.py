@@ -512,6 +512,99 @@ def analyse_candles_with_llm(symbol: str, body: AnalyseRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+# ── Batch LLM Analysis (single Ollama call) ─────────────────────────────────
+
+@app.post("/candles/{symbol}/analyse-batch")
+def analyse_candles_batch(symbol: str, body: AnalyseRequest):
+    """Run a single Ollama LLM call to analyse all candles for the day."""
+    _require_auth()
+    try:
+        kite = _kite()
+        if body.exchange.upper() == "NFO" and not any(c.isdigit() for c in symbol):
+            fut = get_near_month_futures(kite, symbol)
+            tok = fut["instrument_token"]
+            sym = fut["tradingsymbol"]
+        else:
+            from kite_data import get_instrument_token
+            sym = symbol.upper()
+            tok = get_instrument_token(kite, symbol, body.exchange)
+
+        target_date = datetime.date.fromisoformat(body.date) if body.date else datetime.date.today()
+        date_str = target_date.strftime("%Y-%m-%d")
+
+        # Compute levels from prev day
+        if body.date and target_date != datetime.date.today():
+            lookback = target_date - datetime.timedelta(days=7)
+            daily = kite.historical_data(tok, lookback.strftime("%Y-%m-%d"),
+                                         date_str, "day")
+            prev_days = [d for d in daily
+                         if (d["date"].date() if hasattr(d["date"], "date") else d["date"]) < target_date]
+            if prev_days:
+                p = prev_days[-1]
+                prev = {"high": p["high"], "low": p["low"], "close": p["close"]}
+            else:
+                prev = get_prev_day_ohlc(kite, tok)
+        else:
+            prev = get_prev_day_ohlc(kite, tok)
+
+        lv = camarilla.calculate(prev["high"], prev["low"], prev["close"])
+        raw = kite.historical_data(tok, date_str, date_str, "%dminute" % body.interval)
+
+        if not raw:
+            return {"symbol": sym, "date": date_str, "llm_signals": [], "message": "No candles found"}
+
+        candles = []
+        for c in raw:
+            candle = {
+                "time": c["date"].strftime("%Y-%m-%d %H:%M") if hasattr(c["date"], "strftime") else str(c["date"])[:16],
+                "open": c["open"], "high": c["high"], "low": c["low"],
+                "close": c["close"], "volume": c["volume"],
+            }
+            candles.append(_enrich_candle(candle, lv))
+
+        # Get price action context
+        import datetime as _dt
+        fd = target_date
+        td = target_date
+        hist_candles = historical_data.fetch_multi_day_intraday(
+            kite, tok, sym, body.exchange, days=1, interval_mins=body.interval,
+            from_date=fd, to_date=td)
+        levels_dict = indicators.camarilla_levels(prev["high"], prev["low"], prev["close"])
+        today_candles = hist_candles if hist_candles else []
+        vwap_values = indicators.vwap(today_candles) if today_candles else None
+        pa_result = price_action.analyse(today_candles, levels_dict, vwap_values) if today_candles else {}
+
+        pa_ctx = {
+            "labels": pa_result.get("labels", []),
+            "zone_stats": pa_result.get("zone_stats", {}),
+            "vwap": pa_result.get("vwap", 0),
+            "atr": pa_result.get("atr", 0),
+            "summary": pa_result.get("summary", ""),
+        }
+
+        # Single Ollama call for batch analysis
+        llm_signals = ollama_agent.generate_batch_signals(
+            sym, candles, lv, exchange=body.exchange, price_action_ctx=pa_ctx)
+
+        # Enrich signals with candle data
+        for sig in llm_signals:
+            idx = sig.get("candle_index")
+            if idx is not None and 0 <= idx < len(candles):
+                sig["candle_time"] = candles[idx]["time"]
+                sig["close"] = candles[idx]["close"]
+                sig["zone"] = candles[idx].get("zone", "")
+
+        return {
+            "symbol": sym,
+            "date": date_str,
+            "total_candles": len(candles),
+            "analysed_count": len(llm_signals),
+            "llm_signals": llm_signals,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 # ── Fine-Tune Model ──────────────────────────────────────────────────────────
 
 class FineTuneRequest(BaseModel):

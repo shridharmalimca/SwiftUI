@@ -122,6 +122,19 @@ class ApiService {
     return _parse(r);
   }
 
+  Future<Map<String, dynamic>> analyseBatchWithLLM(String symbol,
+      {String exchange = 'NFO', int interval = 15, String? date}) async {
+    final body = <String, dynamic>{
+      'exchange': exchange, 'interval': interval,
+    };
+    if (date != null) body['date'] = date;
+    final r = await http.post(Uri.parse('$_base/candles/$symbol/analyse-batch'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(body))
+        .timeout(const Duration(seconds: 600));
+    return _parse(r);
+  }
+
   Future<Map<String, dynamic>> fineTuneModel({String? baseModel, String? modelName}) async {
     final body = <String, dynamic>{};
     if (baseModel != null) body['base_model'] = baseModel;

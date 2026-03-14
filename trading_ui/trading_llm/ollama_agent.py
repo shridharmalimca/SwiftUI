@@ -166,6 +166,151 @@ def parse_signal(raw: str) -> dict:
         raise ValueError(f"Could not parse JSON from LLM response:\n{raw}")
 
 
+BATCH_SYSTEM_PROMPT = """You are an expert stock market trader specializing in Camarilla Pivot Point trading strategies.
+You analyze intraday candle data with Camarilla pivot levels, VWAP, and price action patterns.
+
+Rules:
+1. BREAKOUT: Price ABOVE H4 → BUY. Price BELOW S4 → SELL.
+2. REVERSAL: Near H3 → SELL reversal (target S3). Near S3 → BUY reversal (target H3).
+3. HOLD when between S3 and H3 with no clear edge.
+4. Consider momentum, trend, and price action patterns for confidence.
+5. Respond ONLY in valid JSON array, no extra text.
+
+Return a JSON array of objects, one per candle that has a signal (skip HOLD candles):
+[
+  {
+    "candle_index": <int>,
+    "signal": "BUY" | "SELL",
+    "strategy": "BREAKOUT" | "REVERSAL",
+    "entry": <price>,
+    "target": <price>,
+    "stop_loss": <price>,
+    "risk_reward": "<ratio>",
+    "confidence": <0.0-1.0>,
+    "reasoning": "<brief>"
+  }
+]
+If no signals, return: []"""
+
+
+def build_batch_prompt(symbol: str, candles: list, levels: CamarillaLevels,
+                       price_action_ctx: dict = None) -> str:
+    d = levels.as_dict()
+    # Build candle table
+    candle_lines = ["idx | time            | open     | high     | low      | close    | volume"]
+    for i, c in enumerate(candles):
+        candle_lines.append(
+            f"{i:3d} | {c.get('time',''):15s} | {c['open']:8.2f} | {c['high']:8.2f} | "
+            f"{c['low']:8.2f} | {c['close']:8.2f} | {c.get('volume',0)}"
+        )
+
+    pa_block = ""
+    if price_action_ctx:
+        pa_lines = ["\n--- PRICE ACTION CONTEXT ---"]
+        vwap_val = price_action_ctx.get("vwap", 0)
+        if vwap_val:
+            pa_lines.append(f"VWAP: {vwap_val:.2f}")
+        atr_val = price_action_ctx.get("atr", 0)
+        if atr_val:
+            pa_lines.append(f"ATR (14): {atr_val:.2f}")
+        labels = price_action_ctx.get("labels", [])
+        if labels:
+            recent = labels[-10:] if len(labels) > 10 else labels
+            pa_lines.append(f"\nDetected Patterns ({len(labels)} total):")
+            for l in recent:
+                conf_str = f"{l['confidence']*100:.0f}%" if isinstance(l.get('confidence'), (int, float)) else "?"
+                pa_lines.append(
+                    f"  • idx={l.get('candle_index','')} {l['type']} at {l['level_name']} "
+                    f"({l['level_price']:.2f}) conf:{conf_str} — {l.get('description','')}"
+                )
+        zone_stats = price_action_ctx.get("zone_stats", {})
+        if zone_stats:
+            pa_lines.append("\nZone Stats:")
+            for zname, zstat in zone_stats.items():
+                pa_lines.append(
+                    f"  {zname}: {zstat['touches']} touches, cont.rate {zstat['continuation_rate']:.0f}%"
+                )
+        summary = price_action_ctx.get("summary", "")
+        if summary:
+            pa_lines.append(f"\nSummary: {summary}")
+        pa_block = "\n".join(pa_lines)
+
+    # Get few-shot from training DB for common zones
+    few_shot = ""
+    for zone in ["S4_S3", "S5_S4", "H3_H4", "H4_H5"]:
+        block = signal_db.build_few_shot_block(zone, symbol)
+        if block:
+            few_shot += block
+
+    return f"""Analyze the full day's intraday candles for {symbol} and provide trading signals.
+
+Camarilla Levels:
+  H7={d['H7']} H6={d['H6']} H5={d['H5']} H4={d['H4']} H3={d['H3']}
+  TC={d['TC']} PP={d['PP']} BC={d['BC']}
+  S3={d['S3']} S4={d['S4']} S5={d['S5']} S6={d['S6']} S7={d['S7']}
+
+Candle Data ({len(candles)} candles):
+{chr(10).join(candle_lines)}
+{pa_block}
+{few_shot}
+Analyze each candle against the levels. Return a JSON array of BUY/SELL signals for key candles.
+Focus on: level breakouts/breakdowns, reversals near S3/H3, and momentum confirmations."""
+
+
+def generate_batch_signals(symbol: str, candles: list, levels: CamarillaLevels,
+                           exchange: str = "NSE", price_action_ctx: dict = None) -> list:
+    """Single Ollama call to analyse all candles. Returns list of signal dicts."""
+    prompt = build_batch_prompt(symbol, candles, levels, price_action_ctx)
+    payload = {
+        "model": config.OLLAMA_MODEL,
+        "messages": [
+            {"role": "system", "content": BATCH_SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
+        "stream": False,
+    }
+    try:
+        response = requests.post(
+            f"{config.OLLAMA_HOST}/api/chat",
+            json=payload,
+            timeout=600,
+        )
+        response.raise_for_status()
+        raw = response.json()["message"]["content"]
+    except requests.exceptions.ConnectionError:
+        raise RuntimeError(f"Cannot connect to Ollama at {config.OLLAMA_HOST}")
+
+    # Parse JSON array from response
+    match = re.search(r"```(?:json)?\s*([\s\S]+?)\s*```", raw)
+    json_str = match.group(1) if match else raw.strip()
+    try:
+        result = json.loads(json_str)
+    except json.JSONDecodeError:
+        match = re.search(r"\[[\s\S]+\]", json_str)
+        if match:
+            result = json.loads(match.group(0))
+        else:
+            print(f"  [batch] Could not parse response: {raw[:200]}")
+            return []
+
+    if isinstance(result, dict):
+        result = [result]
+    if not isinstance(result, list):
+        return []
+
+    # Validate and enrich
+    valid = []
+    for sig in result:
+        if not isinstance(sig, dict):
+            continue
+        if sig.get("signal") not in ("BUY", "SELL"):
+            continue
+        sig["symbol"] = symbol
+        valid.append(sig)
+
+    return valid
+
+
 def generate_signal(symbol: str, current_price: float, levels: CamarillaLevels,
                     exchange: str = "NSE", price_action_ctx: dict = None) -> dict:
     """

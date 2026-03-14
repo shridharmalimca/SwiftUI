@@ -353,7 +353,7 @@ class _StrategyViewState extends State<StrategyView> {
               itemBuilder: (_, i) {
                 final s = signals[i];
                 final hasError = s.containsKey('error');
-                final sigStr = s['llm_signal'] ?? '';
+                final sigStr = s['llm_signal'] ?? s['signal'] ?? '';
                 final color = sigStr == 'BUY' ? const Color(0xFF00C897)
                     : sigStr == 'SELL' ? const Color(0xFFFF5252) : Colors.white38;
                 return Padding(

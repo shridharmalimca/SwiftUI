@@ -172,6 +172,7 @@ class PriceActionResult {
   final double vwap;
   final double atr;
   final String summary;
+  final List<HistoricalCandle> candles;
 
   const PriceActionResult({
     this.labels = const [],
@@ -179,11 +180,15 @@ class PriceActionResult {
     this.vwap = 0,
     this.atr = 0,
     this.summary = '',
+    this.candles = const [],
   });
 
   factory PriceActionResult.fromJson(Map<String, dynamic> j) {
     final labelsList = (j['labels'] as List? ?? [])
         .map((l) => PriceActionLabel.fromJson(l as Map<String, dynamic>))
+        .toList();
+    final candlesList = (j['candles'] as List? ?? [])
+        .map((c) => HistoricalCandle.fromJson(c as Map<String, dynamic>))
         .toList();
     return PriceActionResult(
       labels: labelsList,
@@ -191,6 +196,40 @@ class PriceActionResult {
       vwap: (j['vwap'] ?? 0).toDouble(),
       atr: (j['atr'] ?? 0).toDouble(),
       summary: j['summary'] ?? '',
+      candles: candlesList,
     );
   }
+}
+
+
+class HistoricalCandle {
+  final String date;
+  final String time;
+  final double open;
+  final double high;
+  final double low;
+  final double close;
+  final int volume;
+
+  const HistoricalCandle({
+    this.date = '',
+    this.time = '',
+    this.open = 0,
+    this.high = 0,
+    this.low = 0,
+    this.close = 0,
+    this.volume = 0,
+  });
+
+  String get dateTime => date.isNotEmpty && time.isNotEmpty ? '$date $time' : (date.isNotEmpty ? date : time);
+
+  factory HistoricalCandle.fromJson(Map<String, dynamic> j) => HistoricalCandle(
+        date: j['date'] ?? '',
+        time: j['time'] ?? '',
+        open: (j['open'] ?? 0).toDouble(),
+        high: (j['high'] ?? 0).toDouble(),
+        low: (j['low'] ?? 0).toDouble(),
+        close: (j['close'] ?? 0).toDouble(),
+        volume: (j['volume'] ?? 0).toInt(),
+      );
 }

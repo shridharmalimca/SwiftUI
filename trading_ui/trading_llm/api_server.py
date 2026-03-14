@@ -297,7 +297,9 @@ def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels) -> dict:
 
 
 @app.get("/candles/{symbol}")
-def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15):
+def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
+                date: Optional[str] = None):
+    """Get candles for a symbol. Pass date=YYYY-MM-DD for historical, omit for today."""
     _require_auth()
     try:
         kite = _kite()
@@ -311,15 +313,15 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15):
             tok  = get_instrument_token(kite, symbol, exchange)
         prev    = get_prev_day_ohlc(kite, tok)
         lv      = camarilla.calculate(prev["high"], prev["low"], prev["close"])
-        today   = datetime.date.today()
-        raw     = kite.historical_data(tok,
-                                       today.strftime("%Y-%m-%d"),
-                                       today.strftime("%Y-%m-%d"),
-                                       "%dminute" % interval)
+
+        target_date = datetime.date.fromisoformat(date) if date else datetime.date.today()
+        date_str = target_date.strftime("%Y-%m-%d")
+        raw     = kite.historical_data(tok, date_str, date_str, "%dminute" % interval)
+
         candles = []
         for c in raw:
             candle = {
-                "time":   c["date"].strftime("%H:%M"),
+                "time":   c["date"].strftime("%Y-%m-%d %H:%M") if hasattr(c["date"], "strftime") else str(c["date"])[:16],
                 "open":   c["open"],
                 "high":   c["high"],
                 "low":    c["low"],
@@ -339,7 +341,7 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15):
                 else:
                     c["trend"] = "FLAT"
 
-        return {"symbol": sym, "interval": interval, "candles": candles, "levels": lv.as_dict()}
+        return {"symbol": sym, "interval": interval, "date": date_str, "candles": candles, "levels": lv.as_dict()}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -451,6 +453,8 @@ def get_price_action(symbol: str, exchange: str = "NFO", interval: int = 15,
 
         result["symbol"] = sym
         result["levels"] = levels
+        # Include raw candles for verification
+        result["candles"] = candles
         return result
 
     except Exception as e:

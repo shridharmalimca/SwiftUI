@@ -12,6 +12,7 @@ class PriceActionView extends StatefulWidget {
 
 class _PriceActionViewState extends State<PriceActionView> {
   int? _expandedIdx;
+  bool _showCandles = false;
 
   @override
   Widget build(BuildContext context) {
@@ -24,6 +25,7 @@ class _PriceActionViewState extends State<PriceActionView> {
           _buildToolbar(vm),
           const Divider(height: 1, color: Color(0xFF2D3561)),
           if (vm.result != null) _buildSummaryBar(vm.result!),
+          if (vm.result != null) _buildViewToggle(vm.result!),
           const Divider(height: 1, color: Color(0xFF2D3561)),
           if (vm.loading)
             const Expanded(
@@ -42,6 +44,8 @@ class _PriceActionViewState extends State<PriceActionView> {
                 ]),
               ),
             )
+          else if (_showCandles)
+            Expanded(child: _buildCandlesTable(vm.result!))
           else if (vm.result!.labels.isEmpty)
             const Expanded(
               child: Center(
@@ -235,6 +239,120 @@ class _PriceActionViewState extends State<PriceActionView> {
         ),
       );
 
+  // ── View Toggle (Patterns / Candles) ──────────────────────────────────────
+
+  Widget _buildViewToggle(PriceActionResult r) => Container(
+        color: const Color(0xFF0F0F23),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        child: Row(
+          children: [
+            _toggleBtn('Patterns', Icons.pattern, !_showCandles,
+                () => setState(() => _showCandles = false)),
+            const SizedBox(width: 8),
+            _toggleBtn('Candles (${r.candles.length})', Icons.candlestick_chart, _showCandles,
+                () => setState(() => _showCandles = true)),
+            const Spacer(),
+            if (r.candles.isNotEmpty)
+              Text('${r.candles.first.dateTime} → ${r.candles.last.dateTime}',
+                  style: const TextStyle(color: Colors.white24, fontSize: 10)),
+          ],
+        ),
+      );
+
+  Widget _toggleBtn(String label, IconData icon, bool active, VoidCallback onTap) =>
+      InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(4),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: active ? const Color(0xFF387ADF).withOpacity(0.2) : Colors.transparent,
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(
+              color: active ? const Color(0xFF387ADF) : const Color(0xFF2D3561),
+            ),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 13, color: active ? const Color(0xFF387ADF) : Colors.white38),
+            const SizedBox(width: 4),
+            Text(label, style: TextStyle(
+              color: active ? const Color(0xFF387ADF) : Colors.white38,
+              fontSize: 11, fontWeight: active ? FontWeight.bold : FontWeight.normal,
+            )),
+          ]),
+        ),
+      );
+
+  // ── Candles Table ─────────────────────────────────────────────────────────
+
+  Widget _buildCandlesTable(PriceActionResult r) {
+    if (r.candles.isEmpty) {
+      return const Center(child: Text('No candle data', style: TextStyle(color: Colors.white38)));
+    }
+    return Column(children: [
+      // Header
+      Container(
+        color: const Color(0xFF0F0F23),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Row(children: [
+          _cCell('Date/Time', 130, header: true),
+          _cCell('Open', 80, header: true),
+          _cCell('High', 80, header: true),
+          _cCell('Low', 80, header: true),
+          _cCell('Close', 80, header: true),
+          _cCell('Volume', 90, header: true),
+          const Expanded(child: Text('Change', style: TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold))),
+        ]),
+      ),
+      const Divider(height: 1, color: Color(0xFF2D3561)),
+      Expanded(
+        child: ListView.builder(
+          itemCount: r.candles.length,
+          itemBuilder: (_, i) {
+            final idx = r.candles.length - 1 - i;
+            final c = r.candles[idx];
+            final prev = idx > 0 ? r.candles[idx - 1] : null;
+            final change = prev != null ? c.close - prev.close : 0.0;
+            final changePct = prev != null && prev.close != 0 ? change / prev.close * 100 : 0.0;
+            final isGreen = c.close >= c.open;
+            return Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: const Color(0xFF2D3561).withOpacity(0.2))),
+              ),
+              child: Row(children: [
+                _cCell(c.dateTime, 130),
+                _cCell(c.open.toStringAsFixed(2), 80),
+                _cCell(c.high.toStringAsFixed(2), 80, color: const Color(0xFF00C897)),
+                _cCell(c.low.toStringAsFixed(2), 80, color: const Color(0xFFFF5252)),
+                _cCell(c.close.toStringAsFixed(2), 80, bold: true,
+                    color: isGreen ? const Color(0xFF00C897) : const Color(0xFFFF5252)),
+                _cCell(c.volume.toString(), 90, color: Colors.white54),
+                Expanded(child: Text(
+                  '${change >= 0 ? "+" : ""}${change.toStringAsFixed(2)} (${changePct.toStringAsFixed(1)}%)',
+                  style: TextStyle(
+                    color: change >= 0 ? const Color(0xFF00C897) : const Color(0xFFFF5252),
+                    fontSize: 11,
+                  ),
+                )),
+              ]),
+            );
+          },
+        ),
+      ),
+    ]);
+  }
+
+  Widget _cCell(String text, double width, {bool header = false, Color? color, bool bold = false}) =>
+      SizedBox(
+        width: width,
+        child: Text(text, style: TextStyle(
+          color: color ?? (header ? Colors.white70 : Colors.white),
+          fontSize: header ? 11 : 12,
+          fontWeight: (header || bold) ? FontWeight.bold : FontWeight.normal,
+        ), overflow: TextOverflow.ellipsis),
+      );
+
   // ── Label Card ───────────────────────────────────────────────────────────
 
   Widget _labelCard(PriceActionViewModel vm, PriceActionLabel l, int idx) {
@@ -283,7 +401,7 @@ class _PriceActionViewState extends State<PriceActionView> {
                 ),
                 // Time
                 SizedBox(
-                  width: 60,
+                  width: 120,
                   child: Text(l.candleTime,
                       style: const TextStyle(color: Colors.white38, fontSize: 11)),
                 ),

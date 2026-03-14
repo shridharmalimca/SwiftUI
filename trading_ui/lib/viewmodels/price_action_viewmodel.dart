@@ -90,6 +90,7 @@ class PriceActionViewModel extends ChangeNotifier {
           vwap: _result!.vwap,
           atr: _result!.atr,
           summary: _result!.summary,
+          candles: _result!.candles,
         );
       }
       notifyListeners();

@@ -57,9 +57,10 @@ class ApiService {
   }
 
   Future<Map<String, dynamic>> getCandles(String symbol,
-      {String exchange = 'NFO', int interval = 15}) async {
-    final r = await http.get(Uri.parse(
-        '$_base/candles/$symbol?exchange=$exchange&interval=$interval'));
+      {String exchange = 'NFO', int interval = 15, String? date}) async {
+    var url = '$_base/candles/$symbol?exchange=$exchange&interval=$interval';
+    if (date != null) url += '&date=$date';
+    final r = await http.get(Uri.parse(url));
     return _parse(r);
   }
 

@@ -37,6 +37,29 @@ class _StrategyViewState extends State<StrategyView> {
     );
   }
 
+  Future<void> _pickDate(StrategyViewModel vm) async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: vm.selectedDate ?? now,
+      firstDate: now.subtract(const Duration(days: 365)),
+      lastDate: now,
+      builder: (context, child) => Theme(
+        data: ThemeData.dark().copyWith(
+          colorScheme: const ColorScheme.dark(
+            primary: Color(0xFF387ADF),
+            surface: Color(0xFF16213E),
+          ),
+        ),
+        child: child!,
+      ),
+    );
+    if (picked != null) {
+      vm.setDate(picked);
+      vm.loadCandles();
+    }
+  }
+
   // ── Config Bar ─────────────────────────────────────────────────────────────
 
   Widget _buildConfigBar(StrategyViewModel vm) => Container(
@@ -70,6 +93,46 @@ class _StrategyViewState extends State<StrategyView> {
               label: 'Interval',
               onChanged: (v) => vm.setInterval(v!),
               display: (v) => '${v}m',
+            ),
+            const SizedBox(width: 8),
+            // Date picker for historical candles
+            InkWell(
+              onTap: () => _pickDate(vm),
+              borderRadius: BorderRadius.circular(8),
+              child: Container(
+                height: 36,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0F0F1E),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: vm.selectedDate != null
+                        ? const Color(0xFF387ADF)
+                        : const Color(0xFF2D3561),
+                  ),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.calendar_today, size: 14,
+                      color: vm.selectedDate != null ? const Color(0xFF387ADF) : Colors.white54),
+                  const SizedBox(width: 6),
+                  Text(
+                    vm.selectedDate != null
+                        ? '${vm.selectedDate!.year}-${vm.selectedDate!.month.toString().padLeft(2, '0')}-${vm.selectedDate!.day.toString().padLeft(2, '0')}'
+                        : 'Today',
+                    style: TextStyle(
+                      color: vm.selectedDate != null ? const Color(0xFF387ADF) : Colors.white,
+                      fontSize: 13,
+                    ),
+                  ),
+                  if (vm.selectedDate != null) ...[
+                    const SizedBox(width: 4),
+                    InkWell(
+                      onTap: () { vm.clearDate(); vm.loadCandles(); },
+                      child: const Icon(Icons.close, size: 14, color: Colors.white38),
+                    ),
+                  ],
+                ]),
+              ),
             ),
             const Spacer(),
             // Action buttons
@@ -200,7 +263,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-    const cols = ['Time', 'O', 'H', 'L', 'C', 'Trend', 'Zone', 'Signal', 'Strategy', 'Reason'];
+  const cols = ['Time', 'O', 'H', 'L', 'C', 'Trend', 'Zone', 'Signal', 'Strategy', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -367,7 +430,7 @@ class _StrategyViewState extends State<StrategyView> {
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         child: Row(
           children: [
-            _cell(cells[0], 60,  header: header),   // Time
+            _cell(cells[0], 130,  header: header),   // Time (date+time)
             _cell(cells[1], 72,  header: header),   // O
             _cell(cells[2], 72,  header: header),   // H
             _cell(cells[3], 72,  header: header),   // L
@@ -401,7 +464,7 @@ class _StrategyViewState extends State<StrategyView> {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       child: Row(
         children: [
-          _cell(c.time,                        60),
+          _cell(c.time,                        130),
           _cell(c.open.toStringAsFixed(2),     72),
           _cell(c.high.toStringAsFixed(2),     72, color: const Color(0xFF00C897)),
           _cell(c.low.toStringAsFixed(2),      72, color: const Color(0xFFFF5252)),

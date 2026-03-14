@@ -38,6 +38,15 @@ class PriceActionLabel:
         return asdict(self)
 
 
+def _candle_datetime(c: dict) -> str:
+    """Return full 'YYYY-MM-DD HH:MM' from a candle dict."""
+    d = c.get("date", "")
+    t = c.get("time", "")
+    if d and t:
+        return f"{d} {t}"
+    return t or d or ""
+
+
 def _get_level_map(levels: dict) -> List[tuple]:
     """
     Returns sorted list of (level_name, level_price) from Camarilla levels dict.
@@ -106,7 +115,7 @@ def detect_breakouts(candles: List[dict], levels: dict,
                     level_name=lname,
                     level_price=lprice,
                     candle_index=i,
-                    candle_time=candles[i].get("time", ""),
+                    candle_time=_candle_datetime(candles[i]),
                     price_at_detection=close,
                     confidence=round(max(0.4, conf), 2),
                     description=f"Breakout above {lname} ({lprice:.2f}) — {min_hold} consecutive closes above",
@@ -121,7 +130,7 @@ def detect_breakouts(candles: List[dict], levels: dict,
                     level_name=lname,
                     level_price=lprice,
                     candle_index=i,
-                    candle_time=candles[i].get("time", ""),
+                    candle_time=_candle_datetime(candles[i]),
                     price_at_detection=close,
                     confidence=round(max(0.4, conf), 2),
                     description=f"Breakdown below {lname} ({lprice:.2f}) — {min_hold} consecutive closes below",
@@ -159,7 +168,7 @@ def detect_retests(candles: List[dict], breakout_labels: List[PriceActionLabel],
                             level_name=bl.level_name,
                             level_price=bl.level_price,
                             candle_index=i,
-                            candle_time=candles[i].get("time", ""),
+                            candle_time=_candle_datetime(candles[i]),
                             price_at_detection=close,
                             confidence=round(0.6 + (close - bl.level_price) / atr_val * 0.2, 2),
                             description=f"Retest of {bl.level_name} ({bl.level_price:.2f}) — level held as support",
@@ -171,7 +180,7 @@ def detect_retests(candles: List[dict], breakout_labels: List[PriceActionLabel],
                             level_name=bl.level_name,
                             level_price=bl.level_price,
                             candle_index=i,
-                            candle_time=candles[i].get("time", ""),
+                            candle_time=_candle_datetime(candles[i]),
                             price_at_detection=close,
                             confidence=round(0.55 + (bl.level_price - close) / atr_val * 0.2, 2),
                             description=f"False breakout at {bl.level_name} ({bl.level_price:.2f}) — price fell back below",
@@ -188,7 +197,7 @@ def detect_retests(candles: List[dict], breakout_labels: List[PriceActionLabel],
                             level_name=bl.level_name,
                             level_price=bl.level_price,
                             candle_index=i,
-                            candle_time=candles[i].get("time", ""),
+                            candle_time=_candle_datetime(candles[i]),
                             price_at_detection=close,
                             confidence=round(0.6 + (bl.level_price - close) / atr_val * 0.2, 2),
                             description=f"Retest of {bl.level_name} ({bl.level_price:.2f}) — level held as resistance",
@@ -200,7 +209,7 @@ def detect_retests(candles: List[dict], breakout_labels: List[PriceActionLabel],
                             level_name=bl.level_name,
                             level_price=bl.level_price,
                             candle_index=i,
-                            candle_time=candles[i].get("time", ""),
+                            candle_time=_candle_datetime(candles[i]),
                             price_at_detection=close,
                             confidence=round(0.55 + (close - bl.level_price) / atr_val * 0.2, 2),
                             description=f"False breakdown at {bl.level_name} ({bl.level_price:.2f}) — price recovered above",
@@ -268,7 +277,7 @@ def detect_consolidation(candles: List[dict], levels: dict,
                         level_name=lname,
                         level_price=lprice,
                         candle_index=i,
-                        candle_time=candles[i].get("time", ""),
+                        candle_time=_candle_datetime(candles[i]),
                         price_at_detection=close,
                         confidence=round(0.5 + consec * 0.05, 2),
                         description=f"Consolidation near {lname} ({lprice:.2f}) — "
@@ -320,7 +329,7 @@ def detect_pullbacks(candles: List[dict], atr_val: float,
                         level_name=f"IMPULSE_LOW",
                         level_price=round(impulse_low, 2),
                         candle_index=i,
-                        candle_time=c.get("time", ""),
+                        candle_time=_candle_datetime(c),
                         price_at_detection=c["close"],
                         confidence=round(0.55 + retrace / impulse_range * 0.2, 2),
                         description=f"Pullback in bearish trend — "
@@ -345,7 +354,7 @@ def detect_pullbacks(candles: List[dict], atr_val: float,
                         level_name=f"IMPULSE_HIGH",
                         level_price=round(impulse_high, 2),
                         candle_index=i,
-                        candle_time=c.get("time", ""),
+                        candle_time=_candle_datetime(c),
                         price_at_detection=c["close"],
                         confidence=round(0.55 + retrace / impulse_range * 0.2, 2),
                         description=f"Pullback in bullish trend — "

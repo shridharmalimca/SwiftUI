@@ -12,6 +12,7 @@ class StrategyViewModel extends ChangeNotifier {
   String _symbol   = 'NIFTY';
   String _exchange = 'NFO';
   int    _interval = 15;
+  DateTime? _selectedDate;
 
   // State
   List<CandleModel>    _candles      = [];
@@ -28,16 +29,17 @@ class StrategyViewModel extends ChangeNotifier {
   StreamSubscription?  _errorSub;
 
   // Getters
-  String            get symbol     => _symbol;
-  String            get exchange   => _exchange;
-  int               get interval   => _interval;
-  List<CandleModel> get candles    => _candles;
-  LevelsModel?      get levels     => _levels;
-  double            get ltp        => _ltp;
-  String            get ltpZone    => _ltpZone;
-  String            get statusMsg  => _statusMsg;
-  bool              get loading    => _loading;
-  bool              get liveActive => _liveActive;
+  String            get symbol       => _symbol;
+  String            get exchange     => _exchange;
+  int               get interval     => _interval;
+  DateTime?         get selectedDate => _selectedDate;
+  List<CandleModel> get candles      => _candles;
+  LevelsModel?      get levels       => _levels;
+  double            get ltp          => _ltp;
+  String            get ltpZone      => _ltpZone;
+  String            get statusMsg    => _statusMsg;
+  bool              get loading      => _loading;
+  bool              get liveActive   => _liveActive;
 
   StrategyViewModel(this._api, this._ws);
 
@@ -46,6 +48,8 @@ class StrategyViewModel extends ChangeNotifier {
   void setSymbol(String v)   { _symbol   = v.toUpperCase(); notifyListeners(); }
   void setExchange(String v) { _exchange = v;               notifyListeners(); }
   void setInterval(int v)    { _interval = v;               notifyListeners(); }
+  void setDate(DateTime? d)  { _selectedDate = d;           notifyListeners(); }
+  void clearDate()           { _selectedDate = null;         notifyListeners(); }
 
   // ── Load historical candles ───────────────────────────────────────────────
 
@@ -54,7 +58,11 @@ class StrategyViewModel extends ChangeNotifier {
     _statusMsg = 'Loading candles...';
     notifyListeners();
     try {
-      final data = await _api.getCandles(_symbol, exchange: _exchange, interval: _interval);
+      final dateStr = _selectedDate != null
+          ? '${_selectedDate!.year}-${_selectedDate!.month.toString().padLeft(2, '0')}-${_selectedDate!.day.toString().padLeft(2, '0')}'
+          : null;
+      final data = await _api.getCandles(_symbol, exchange: _exchange,
+          interval: _interval, date: dateStr);
       _candles   = (data['candles'] as List)
           .map((c) => CandleModel.fromJson(c as Map<String, dynamic>))
           .toList();
@@ -67,7 +75,8 @@ class StrategyViewModel extends ChangeNotifier {
           prevDay: {},
         );
       }
-      _statusMsg = 'Loaded ${_candles.length} candles';
+      final dateLabel = dateStr ?? 'today';
+      _statusMsg = 'Loaded ${_candles.length} candles ($dateLabel)';
     } catch (e) {
       _statusMsg = 'Error: $e';
     }

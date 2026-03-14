@@ -311,6 +311,91 @@ def get_recent_labels(symbol: str, limit: int = 50) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def get_all_labels(symbol: str = "", confirmed_only: bool = False,
+                   label_type: str = "", limit: int = 200) -> list[dict]:
+    """Get all price action labels, optionally filtered."""
+    init_db()
+    conn = _get_conn()
+    where_parts = []
+    params: list = []
+    if symbol:
+        where_parts.append("symbol = ?")
+        params.append(symbol)
+    if confirmed_only:
+        where_parts.append("user_confirmed = 1")
+    if label_type:
+        where_parts.append("label_type = ?")
+        params.append(label_type)
+    where_clause = " WHERE " + " AND ".join(where_parts) if where_parts else ""
+    params.append(limit)
+    rows = conn.execute(f"""
+        SELECT * FROM price_action_labels
+        {where_clause}
+        ORDER BY timestamp DESC
+        LIMIT ?
+    """, params).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def update_label(label_id: int, label_type: str = None, confidence: float = None,
+                 direction: str = None, description: str = None,
+                 user_correct: bool = None, user_notes: str = None) -> None:
+    """Update editable fields on a price action label."""
+    init_db()
+    conn = _get_conn()
+    updates = []
+    params: list = []
+    if label_type is not None:
+        updates.append("label_type = ?")
+        params.append(label_type)
+    if confidence is not None:
+        updates.append("confidence = ?")
+        params.append(confidence)
+    if direction is not None:
+        updates.append("direction = ?")
+        params.append(direction)
+    if description is not None:
+        updates.append("description = ?")
+        params.append(description)
+    if user_correct is not None:
+        updates.append("user_confirmed = 1")
+        updates.append("user_correct = ?")
+        params.append(1 if user_correct else 0)
+    if user_notes is not None:
+        updates.append("user_notes = ?")
+        params.append(user_notes)
+    if not updates:
+        return
+    params.append(label_id)
+    conn.execute(f"UPDATE price_action_labels SET {', '.join(updates)} WHERE id = ?", params)
+    conn.commit()
+    conn.close()
+
+
+def delete_label(label_id: int) -> None:
+    """Delete a price action label."""
+    init_db()
+    conn = _get_conn()
+    conn.execute("DELETE FROM price_action_labels WHERE id = ?", (label_id,))
+    conn.commit()
+    conn.close()
+
+
+def get_label_stats(symbol: str = "") -> dict:
+    """Get stats for price action labels."""
+    init_db()
+    conn = _get_conn()
+    where = "WHERE symbol = ?" if symbol else ""
+    params = [symbol] if symbol else []
+    total = conn.execute(f"SELECT COUNT(*) FROM price_action_labels {where}", params).fetchone()[0]
+    confirmed = conn.execute(f"SELECT COUNT(*) FROM price_action_labels {where} {'AND' if where else 'WHERE'} user_confirmed = 1", params).fetchone()[0]
+    correct = conn.execute(f"SELECT COUNT(*) FROM price_action_labels {where} {'AND' if where else 'WHERE'} user_correct = 1", params).fetchone()[0]
+    incorrect = conn.execute(f"SELECT COUNT(*) FROM price_action_labels {where} {'AND' if where else 'WHERE'} user_confirmed = 1 AND user_correct = 0", params).fetchone()[0]
+    conn.close()
+    return {"total": total, "confirmed": confirmed, "correct": correct, "incorrect": incorrect}
+
+
 # ── CLI ─────────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":

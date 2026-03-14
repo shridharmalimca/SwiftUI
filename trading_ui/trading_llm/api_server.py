@@ -481,6 +481,55 @@ def confirm_label(label_id: int, body: LabelConfirmation):
         raise HTTPException(status_code=400, detail=str(e))
 
 
+class LabelUpdate(BaseModel):
+    label_type: Optional[str] = None
+    confidence: Optional[float] = None
+    direction: Optional[str] = None
+    description: Optional[str] = None
+    user_correct: Optional[bool] = None
+    user_notes: Optional[str] = None
+
+
+@app.get("/price-action/labels/all")
+def get_all_labels(symbol: str = "", confirmed_only: bool = False,
+                   label_type: str = "", limit: int = 200):
+    """Get all price action labels with filters."""
+    try:
+        labels = signal_db.get_all_labels(symbol, confirmed_only, label_type, limit)
+        stats = signal_db.get_label_stats(symbol)
+        return {"labels": labels, "stats": stats}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.put("/price-action/labels/{label_id}")
+def update_label(label_id: int, body: LabelUpdate):
+    """Edit a price action label's fields."""
+    try:
+        signal_db.update_label(
+            label_id,
+            label_type=body.label_type,
+            confidence=body.confidence,
+            direction=body.direction,
+            description=body.description,
+            user_correct=body.user_correct,
+            user_notes=body.user_notes,
+        )
+        return {"status": "updated"}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.delete("/price-action/labels/{label_id}")
+def delete_label(label_id: int):
+    """Delete a price action label."""
+    try:
+        signal_db.delete_label(label_id)
+        return {"status": "deleted"}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 # ── WebSocket Live Feed ───────────────────────────────────────────────────────
 
 @app.websocket("/ws/live/{symbol}")

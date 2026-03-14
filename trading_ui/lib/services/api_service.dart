@@ -123,6 +123,35 @@ class ApiService {
         body: jsonEncode({'correct': correct, 'notes': notes}));
   }
 
+  Future<Map<String, dynamic>> getAllLabels({String symbol = '',
+      bool confirmedOnly = false, String labelType = '', int limit = 200}) async {
+    var url = '$_base/price-action/labels/all?limit=$limit';
+    if (symbol.isNotEmpty) url += '&symbol=$symbol';
+    if (confirmedOnly) url += '&confirmed_only=true';
+    if (labelType.isNotEmpty) url += '&label_type=$labelType';
+    final r = await http.get(Uri.parse(url))
+        .timeout(const Duration(seconds: 10));
+    return _parse(r);
+  }
+
+  Future<void> updateLabel(int labelId, {String? labelType, double? confidence,
+      String? direction, String? description, bool? userCorrect, String? userNotes}) async {
+    final body = <String, dynamic>{};
+    if (labelType != null) body['label_type'] = labelType;
+    if (confidence != null) body['confidence'] = confidence;
+    if (direction != null) body['direction'] = direction;
+    if (description != null) body['description'] = description;
+    if (userCorrect != null) body['user_correct'] = userCorrect;
+    if (userNotes != null) body['user_notes'] = userNotes;
+    await http.put(Uri.parse('$_base/price-action/labels/$labelId'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(body));
+  }
+
+  Future<void> deleteLabel(int labelId) async {
+    await http.delete(Uri.parse('$_base/price-action/labels/$labelId'));
+  }
+
   // ── Health ───────────────────────────────────────────────────────────────────
 
   Future<bool> isServerReady() async {

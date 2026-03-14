@@ -113,7 +113,7 @@ class _MainShellState extends State<MainShell> with SingleTickerProviderStateMix
             Tab(icon: Icon(Icons.lock_outline, size: 18), text: 'Login'),
             Tab(icon: Icon(Icons.analytics_outlined, size: 18), text: 'Strategy'),
             Tab(icon: Icon(Icons.candlestick_chart, size: 18), text: 'Price Action'),
-            Tab(icon: Icon(Icons.history_outlined, size: 18), text: 'Signals'),
+            Tab(icon: Icon(Icons.school_outlined, size: 18), text: 'Training'),
             Tab(icon: Icon(Icons.smart_toy_outlined, size: 18), text: 'Model'),
           ],
         ),

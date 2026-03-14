@@ -12,30 +12,29 @@ class SignalsView extends StatefulWidget {
 
 class _SignalsViewState extends State<SignalsView> {
   int? _expandedId;
-  late final SignalsViewModel _vm;
-  final Map<int, TextEditingController> _pnlCtrls = {};
   final Map<int, TextEditingController> _notesCtrls = {};
+  final Map<int, TextEditingController> _descCtrls = {};
 
   @override
   void initState() {
     super.initState();
-    _vm = context.read<SignalsViewModel>();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _vm.loadSignals());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      context.read<SignalsViewModel>().loadLabels();
+    });
   }
 
   @override
   void dispose() {
-    for (final c in _pnlCtrls.values) c.dispose();
     for (final c in _notesCtrls.values) c.dispose();
+    for (final c in _descCtrls.values) c.dispose();
     super.dispose();
   }
 
-  TextEditingController _pnlCtrl(SignalHistoryItem s) =>
-      _pnlCtrls.putIfAbsent(s.id, () => TextEditingController(
-          text: s.pnlPoints != null ? s.pnlPoints!.toStringAsFixed(1) : ''));
+  TextEditingController _notesCtrl(PriceActionLabel l) =>
+      _notesCtrls.putIfAbsent(l.id ?? 0, () => TextEditingController(text: l.userNotes ?? ''));
 
-  TextEditingController _notesCtrl(SignalHistoryItem s) =>
-      _notesCtrls.putIfAbsent(s.id, () => TextEditingController(text: s.notes ?? ''));
+  TextEditingController _descCtrl(PriceActionLabel l) =>
+      _descCtrls.putIfAbsent(l.id ?? 0, () => TextEditingController(text: l.description));
 
   @override
   Widget build(BuildContext context) {
@@ -46,26 +45,27 @@ class _SignalsViewState extends State<SignalsView> {
       body: Column(
         children: [
           _buildStatsRow(vm),
+          _buildFilterRow(vm),
           const Divider(height: 1, color: Color(0xFF2D3561)),
           _buildHeader(),
           const Divider(height: 1, color: Color(0xFF2D3561)),
           if (vm.loading)
             const Expanded(
                 child: Center(child: CircularProgressIndicator(color: Color(0xFF387ADF))))
-          else if (vm.signals.isEmpty)
+          else if (vm.labels.isEmpty)
             Expanded(
               child: Center(
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  const Icon(Icons.history, color: Colors.white24, size: 64),
+                  const Icon(Icons.school_outlined, color: Colors.white24, size: 64),
                   const SizedBox(height: 16),
-                  const Text('No signals yet',
+                  const Text('No training patterns yet',
                       style: TextStyle(color: Colors.white38, fontSize: 16)),
                   const SizedBox(height: 8),
-                  const Text('Signals are logged when the model generates trading calls',
+                  const Text('Run Price Action analysis to detect patterns',
                       style: TextStyle(color: Colors.white24, fontSize: 13)),
                   const SizedBox(height: 16),
                   ElevatedButton.icon(
-                    onPressed: vm.loadSignals,
+                    onPressed: vm.loadLabels,
                     icon: const Icon(Icons.refresh, size: 16),
                     label: const Text('Refresh'),
                     style: ElevatedButton.styleFrom(
@@ -78,12 +78,9 @@ class _SignalsViewState extends State<SignalsView> {
             )
           else
             Expanded(
-              child: RefreshIndicator(
-                onRefresh: vm.loadSignals,
-                child: ListView.builder(
-                  itemCount: vm.signals.length,
-                  itemBuilder: (_, i) => _signalCard(vm, vm.signals[i]),
-                ),
+              child: ListView.builder(
+                itemCount: vm.labels.length,
+                itemBuilder: (_, i) => _labelCard(vm, vm.labels[i]),
               ),
             ),
           if (vm.error.isNotEmpty)
@@ -106,20 +103,25 @@ class _SignalsViewState extends State<SignalsView> {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         child: Row(
           children: [
-            _statChip('Total', '${vm.totalSignals}', Colors.white70),
+            const Icon(Icons.school, color: Color(0xFF387ADF), size: 18),
+            const SizedBox(width: 8),
+            const Text('Training Data',
+                style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
+            const SizedBox(width: 16),
+            _statChip('Total', '${vm.total}', Colors.white70),
             const SizedBox(width: 12),
-            _statChip('Reviewed', '${vm.withOutcomes}', const Color(0xFF387ADF)),
+            _statChip('Reviewed', '${vm.confirmed}', const Color(0xFF387ADF)),
             const SizedBox(width: 12),
-            _statChip('Wins', '${vm.wins}', const Color(0xFF00C897)),
+            _statChip('Correct', '${vm.correct}', const Color(0xFF00C897)),
             const SizedBox(width: 12),
-            _statChip('Losses', '${vm.losses}', const Color(0xFFFF5252)),
+            _statChip('Incorrect', '${vm.incorrect}', const Color(0xFFFF5252)),
             const SizedBox(width: 12),
-            _statChip('Win Rate', '${vm.winRate.toStringAsFixed(0)}%',
-                vm.winRate >= 50 ? const Color(0xFF00C897) : const Color(0xFFFF5252)),
+            _statChip('Accuracy', '${vm.accuracy.toStringAsFixed(0)}%',
+                vm.accuracy >= 70 ? const Color(0xFF00C897) : Colors.orange),
             const Spacer(),
             IconButton(
               icon: const Icon(Icons.refresh, color: Colors.white54, size: 20),
-              onPressed: vm.loadSignals,
+              onPressed: vm.loadLabels,
               tooltip: 'Refresh',
             ),
           ],
@@ -130,12 +132,81 @@ class _SignalsViewState extends State<SignalsView> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(value,
-              style: TextStyle(color: color, fontSize: 16, fontWeight: FontWeight.bold)),
+              style: TextStyle(color: color, fontSize: 14, fontWeight: FontWeight.bold)),
           const SizedBox(height: 2),
-          Text(label,
-              style: const TextStyle(color: Colors.white38, fontSize: 10)),
+          Text(label, style: const TextStyle(color: Colors.white38, fontSize: 9)),
         ],
       );
+
+  // ── Filter Row ────────────────────────────────────────────────────────────
+
+  Widget _buildFilterRow(SignalsViewModel vm) => Container(
+        color: const Color(0xFF0F0F23),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        child: Row(
+          children: [
+            const Text('Filter: ', style: TextStyle(color: Colors.white38, fontSize: 11)),
+            const SizedBox(width: 8),
+            _filterChip(vm, '', 'All'),
+            const SizedBox(width: 4),
+            _filterChip(vm, 'BREAKOUT', 'Breakout'),
+            const SizedBox(width: 4),
+            _filterChip(vm, 'BREAKDOWN', 'Breakdown'),
+            const SizedBox(width: 4),
+            _filterChip(vm, 'RETEST', 'Retest'),
+            const SizedBox(width: 4),
+            _filterChip(vm, 'FALSE_BREAKOUT', 'False BO'),
+            const SizedBox(width: 4),
+            _filterChip(vm, 'SR_FLIP', 'S/R Flip'),
+            const SizedBox(width: 4),
+            _filterChip(vm, 'CONSOLIDATION', 'Consol'),
+            const SizedBox(width: 4),
+            _filterChip(vm, 'PULLBACK', 'Pullback'),
+            const Spacer(),
+            // Confirmed only toggle
+            InkWell(
+              onTap: () => vm.setConfirmedOnly(!vm.confirmedOnly),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(
+                  vm.confirmedOnly ? Icons.check_box : Icons.check_box_outline_blank,
+                  size: 16,
+                  color: vm.confirmedOnly ? const Color(0xFF387ADF) : Colors.white38,
+                ),
+                const SizedBox(width: 4),
+                Text('Reviewed only',
+                    style: TextStyle(
+                      color: vm.confirmedOnly ? const Color(0xFF387ADF) : Colors.white38,
+                      fontSize: 10,
+                    )),
+              ]),
+            ),
+          ],
+        ),
+      );
+
+  Widget _filterChip(SignalsViewModel vm, String type, String label) {
+    final isActive = vm.filterType == type;
+    return InkWell(
+      onTap: () => vm.setFilter(type),
+      borderRadius: BorderRadius.circular(4),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        decoration: BoxDecoration(
+          color: isActive ? const Color(0xFF387ADF).withOpacity(0.2) : Colors.transparent,
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(
+            color: isActive ? const Color(0xFF387ADF) : const Color(0xFF2D3561),
+          ),
+        ),
+        child: Text(label,
+            style: TextStyle(
+              color: isActive ? const Color(0xFF387ADF) : Colors.white38,
+              fontSize: 9,
+              fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
+            )),
+      ),
+    );
+  }
 
   // ── Header ────────────────────────────────────────────────────────────────
 
@@ -144,13 +215,13 @@ class _SignalsViewState extends State<SignalsView> {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         child: const Row(
           children: [
-            SizedBox(width: 50, child: Text('ID', style: _headerStyle)),
-            SizedBox(width: 130, child: Text('Time', style: _headerStyle)),
-            SizedBox(width: 80, child: Text('Symbol', style: _headerStyle)),
-            SizedBox(width: 70, child: Text('Signal', style: _headerStyle)),
-            SizedBox(width: 80, child: Text('Strategy', style: _headerStyle)),
-            SizedBox(width: 80, child: Text('LTP', style: _headerStyle)),
-            SizedBox(width: 80, child: Text('Outcome', style: _headerStyle)),
+            SizedBox(width: 40, child: Text('ID', style: _headerStyle)),
+            SizedBox(width: 110, child: Text('Type', style: _headerStyle)),
+            SizedBox(width: 60, child: Text('Level', style: _headerStyle)),
+            SizedBox(width: 80, child: Text('Price', style: _headerStyle)),
+            SizedBox(width: 130, child: Text('Date/Time', style: _headerStyle)),
+            SizedBox(width: 50, child: Text('Conf.', style: _headerStyle)),
+            SizedBox(width: 60, child: Text('Status', style: _headerStyle)),
             Expanded(child: Text('Actions', style: _headerStyle)),
           ],
         ),
@@ -159,29 +230,19 @@ class _SignalsViewState extends State<SignalsView> {
   static const _headerStyle = TextStyle(
       color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold);
 
-  // ── Signal Card ──────────────────────────────────────────────────────────
+  // ── Label Card ──────────────────────────────────────────────────────────
 
-  Widget _signalCard(SignalsViewModel vm, SignalHistoryItem s) {
-    final isExpanded = _expandedId == s.id;
-    final sigColor = s.signal == 'BUY'
-        ? const Color(0xFF00C897)
-        : s.signal == 'SELL'
-            ? const Color(0xFFFF5252)
-            : Colors.white38;
-    final outcomeColor = s.result == 'hit_target'
-        ? const Color(0xFF00C897)
-        : s.result == 'hit_stop'
-            ? const Color(0xFFFF5252)
-            : s.result == 'expired'
-                ? Colors.orange
-                : Colors.white24;
+  Widget _labelCard(SignalsViewModel vm, PriceActionLabel l) {
+    final isExpanded = _expandedId == l.id;
+    final typeColor = _typeColor(l.type);
+    final confPct = (l.confidence * 100).toStringAsFixed(0);
 
     return Column(
       children: [
         InkWell(
-          onTap: () => setState(() => _expandedId = isExpanded ? null : s.id),
+          onTap: () => setState(() => _expandedId = isExpanded ? null : l.id),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
             decoration: BoxDecoration(
               color: isExpanded ? const Color(0xFF16213E) : Colors.transparent,
               border: Border(
@@ -189,113 +250,79 @@ class _SignalsViewState extends State<SignalsView> {
             ),
             child: Row(
               children: [
-                SizedBox(
-                    width: 50,
-                    child: Text('#${s.id}',
-                        style: const TextStyle(color: Colors.white38, fontSize: 12))),
-                SizedBox(
-                    width: 130,
-                    child: Text(s.timestamp.length > 16 ? s.timestamp.substring(0, 16) : s.timestamp,
-                        style: const TextStyle(color: Colors.white54, fontSize: 11))),
-                SizedBox(
-                    width: 80,
-                    child: Text(s.symbol,
-                        style: const TextStyle(color: Colors.white, fontSize: 12))),
-                SizedBox(
-                  width: 70,
-                  child: Text(s.signal,
-                      style: TextStyle(
-                          color: sigColor, fontSize: 12, fontWeight: FontWeight.bold)),
-                ),
-                SizedBox(
-                    width: 80,
-                    child: Text(s.strategy,
-                        style: TextStyle(color: sigColor.withOpacity(0.7), fontSize: 11))),
-                SizedBox(
-                    width: 80,
-                    child: Text(s.ltp.toStringAsFixed(2),
-                        style: const TextStyle(color: Colors.white, fontSize: 12))),
-                SizedBox(
-                  width: 80,
-                  child: s.result != null
-                      ? _tappableOutcomeBadge(vm, s)
-                      : const Text('—', style: TextStyle(color: Colors.white24, fontSize: 12)),
-                ),
-                Expanded(
-                  child: Row(
-                    children: [
-                      Icon(isExpanded ? Icons.expand_less : Icons.expand_more,
-                          color: Colors.white38, size: 18),
-                      if (s.result == null) ...[
-                        const SizedBox(width: 4),
-                        _outcomeBtn('✓', const Color(0xFF00C897),
-                            () => vm.recordOutcome(s.id, 'hit_target')),
-                        const SizedBox(width: 4),
-                        _outcomeBtn('✗', const Color(0xFFFF5252),
-                            () => vm.recordOutcome(s.id, 'hit_stop')),
-                        const SizedBox(width: 4),
-                        _outcomeBtn('⏱', Colors.orange,
-                            () => vm.recordOutcome(s.id, 'expired')),
-                      ],
-                    ],
+                SizedBox(width: 40, child: Text('#${l.id ?? ""}',
+                    style: const TextStyle(color: Colors.white38, fontSize: 11))),
+                // Type badge
+                Container(
+                  width: 110,
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: typeColor.withOpacity(0.12),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: typeColor.withOpacity(0.3)),
                   ),
+                  child: Text(l.type.replaceAll('_', ' '),
+                      style: TextStyle(color: typeColor, fontSize: 10, fontWeight: FontWeight.w600),
+                      textAlign: TextAlign.center),
                 ),
+                const SizedBox(width: 4),
+                SizedBox(width: 60, child: Text(l.levelName,
+                    style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold))),
+                SizedBox(width: 80, child: Text(l.levelPrice.toStringAsFixed(2),
+                    style: const TextStyle(color: Colors.white70, fontSize: 11))),
+                SizedBox(width: 130, child: Text(l.candleTime,
+                    style: const TextStyle(color: Colors.white38, fontSize: 10))),
+                SizedBox(width: 50, child: Text('$confPct%',
+                    style: TextStyle(
+                      color: l.confidence >= 0.7
+                          ? const Color(0xFF00C897)
+                          : l.confidence >= 0.5 ? Colors.orange : Colors.white38,
+                      fontSize: 11, fontWeight: FontWeight.bold))),
+                // Status
+                SizedBox(width: 60, child: _statusBadge(l)),
+                // Actions
+                Expanded(child: Row(children: [
+                  if (!l.userConfirmed) ...[
+                    _smallBtn('✓', const Color(0xFF00C897),
+                        () => vm.confirmLabel(l.id!, true)),
+                    const SizedBox(width: 4),
+                    _smallBtn('✗', const Color(0xFFFF5252),
+                        () => vm.confirmLabel(l.id!, false)),
+                    const SizedBox(width: 4),
+                  ],
+                  _smallBtn('🗑', Colors.white24, () => _confirmDelete(vm, l)),
+                  const Spacer(),
+                  Icon(isExpanded ? Icons.expand_less : Icons.expand_more,
+                      color: Colors.white38, size: 16),
+                ])),
               ],
             ),
           ),
         ),
-        // Expanded detail: LLM reasoning + trade levels
-        if (isExpanded) _buildDetail(s),
+        if (isExpanded) _buildEditPanel(vm, l),
       ],
     );
   }
 
-  Widget _outcomeBadge(String result, Color color) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        decoration: BoxDecoration(
-          color: color.withOpacity(0.12),
-          borderRadius: BorderRadius.circular(4),
-          border: Border.all(color: color.withOpacity(0.3)),
-        ),
-        child: Text(result.replaceAll('_', ' '),
-            style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.w600)),
-      );
-
-  Widget _tappableOutcomeBadge(SignalsViewModel vm, SignalHistoryItem s) {
-    final color = s.result == 'hit_target'
-        ? const Color(0xFF00C897)
-        : s.result == 'hit_stop'
-            ? const Color(0xFFFF5252)
-            : Colors.orange;
-    return PopupMenuButton<String>(
-      padding: EdgeInsets.zero,
-      tooltip: 'Tap to change outcome',
-      onSelected: (val) => vm.updateOutcome(s.id, val),
-      itemBuilder: (_) => const [
-        PopupMenuItem(value: 'hit_target', child: Text('✓ Hit Target')),
-        PopupMenuItem(value: 'hit_stop', child: Text('✗ Hit Stop')),
-        PopupMenuItem(value: 'expired', child: Text('⏱ Expired')),
-        PopupMenuItem(value: 'partial_target', child: Text('◐ Partial Target')),
-      ],
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        decoration: BoxDecoration(
-          color: color.withOpacity(0.12),
-          borderRadius: BorderRadius.circular(4),
-          border: Border.all(color: color.withOpacity(0.3)),
-        ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Text(s.result!.replaceAll('_', ' '),
-              style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.w600)),
-          const SizedBox(width: 2),
-          Icon(Icons.edit, size: 9, color: color.withOpacity(0.6)),
-        ]),
+  Widget _statusBadge(PriceActionLabel l) {
+    if (!l.userConfirmed) {
+      return const Text('Pending', style: TextStyle(color: Colors.white24, fontSize: 10));
+    }
+    final isCorrect = l.userCorrect == true;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+      decoration: BoxDecoration(
+        color: (isCorrect ? const Color(0xFF00C897) : const Color(0xFFFF5252)).withOpacity(0.12),
+        borderRadius: BorderRadius.circular(3),
       ),
+      child: Text(isCorrect ? '✓ Correct' : '✗ Wrong',
+          style: TextStyle(
+            color: isCorrect ? const Color(0xFF00C897) : const Color(0xFFFF5252),
+            fontSize: 9, fontWeight: FontWeight.w600)),
     );
   }
 
-  Widget _outcomeBtn(String label, Color color, VoidCallback onTap) =>
-      InkWell(
+  Widget _smallBtn(String label, Color color, VoidCallback onTap) => InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(4),
         child: Container(
@@ -310,168 +337,203 @@ class _SignalsViewState extends State<SignalsView> {
         ),
       );
 
-  // ── Expanded Detail: LLM Reasoning + Trade Levels ─────────────────────────
-
-  Widget _buildDetail(SignalHistoryItem s) {
-    final vm = context.read<SignalsViewModel>();
-    final pnlCtrl = _pnlCtrl(s);
-    final notesCtrl = _notesCtrl(s);
-    final hasOutcome = s.result != null;
-
-    return Container(
-        color: const Color(0xFF0F0F23),
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Trade levels row
-            Row(
-              children: [
-                if (s.entry != null) _levelChip('Entry', s.entry!, Colors.white),
-                if (s.target != null) _levelChip('Target', s.target!, const Color(0xFF00C897)),
-                if (s.stopLoss != null) _levelChip('Stop', s.stopLoss!, const Color(0xFFFF5252)),
-                _levelChip('LTP', s.ltp, Colors.white70),
-              ],
-            ),
-            const SizedBox(height: 8),
-            // Zone
-            Row(children: [
-              const Text('Zone: ',
-                  style: TextStyle(color: Colors.white38, fontSize: 11)),
-              Text(s.zone,
-                  style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w600)),
-            ]),
-            const SizedBox(height: 12),
-            // LLM Reasoning
-            const Text('🤖 LLM Reasoning',
-                style: TextStyle(color: Color(0xFF387ADF), fontSize: 12, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 6),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFF1A1A2E),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xFF2D3561).withOpacity(0.5)),
-              ),
-              child: SelectableText(
-                s.reasoning.isNotEmpty ? s.reasoning : 'No reasoning recorded for this signal.',
-                style: const TextStyle(color: Colors.white60, fontSize: 12, height: 1.5),
-              ),
-            ),
-            const SizedBox(height: 12),
-            // ── PnL & Notes section ──
-            const Text('📊 Outcome Details',
-                style: TextStyle(color: Color(0xFF387ADF), fontSize: 12, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                // PnL input
-                SizedBox(
-                  width: 120,
-                  child: TextField(
-                    controller: pnlCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                    style: const TextStyle(color: Colors.white, fontSize: 12),
-                    decoration: InputDecoration(
-                      labelText: 'PnL Points',
-                      labelStyle: const TextStyle(color: Colors.white38, fontSize: 11),
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(6),
-                        borderSide: BorderSide(color: const Color(0xFF2D3561).withOpacity(0.5)),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(6),
-                        borderSide: const BorderSide(color: Color(0xFF387ADF)),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                // Notes input
-                Expanded(
-                  child: TextField(
-                    controller: notesCtrl,
-                    style: const TextStyle(color: Colors.white, fontSize: 12),
-                    decoration: InputDecoration(
-                      labelText: 'Notes (e.g. "Exited early due to volatility")',
-                      labelStyle: const TextStyle(color: Colors.white38, fontSize: 11),
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(6),
-                        borderSide: BorderSide(color: const Color(0xFF2D3561).withOpacity(0.5)),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(6),
-                        borderSide: const BorderSide(color: Color(0xFF387ADF)),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                // Save button
-                if (hasOutcome)
-                  ElevatedButton.icon(
-                    onPressed: () {
-                      final pnl = double.tryParse(pnlCtrl.text);
-                      vm.updateOutcome(s.id, s.result!,
-                          pnlPoints: pnl, notes: notesCtrl.text);
-                    },
-                    icon: const Icon(Icons.save, size: 14),
-                    label: const Text('Save'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF387ADF),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      textStyle: const TextStyle(fontSize: 11),
-                    ),
-                  ),
-              ],
-            ),
-            // Outcome recording hint
-            if (!hasOutcome) ...[
-              const SizedBox(height: 10),
-              const Text(
-                'Mark outcome above: ✓ = Hit Target  ✗ = Hit Stop  ⏱ = Expired',
-                style: TextStyle(color: Colors.white24, fontSize: 10),
-              ),
-              const Text(
-                'Outcomes improve future signals via few-shot learning.',
-                style: TextStyle(color: Colors.white24, fontSize: 10, fontStyle: FontStyle.italic),
-              ),
-            ],
-            if (hasOutcome && (s.pnlPoints != null || (s.notes ?? '').isNotEmpty)) ...[
-              const SizedBox(height: 6),
-              Row(children: [
-                if (s.pnlPoints != null)
-                  Text('Saved PnL: ${s.pnlPoints!.toStringAsFixed(1)} pts  ',
-                      style: TextStyle(
-                        color: s.pnlPoints! >= 0 ? const Color(0xFF00C897) : const Color(0xFFFF5252),
-                        fontSize: 10, fontWeight: FontWeight.w600)),
-                if ((s.notes ?? '').isNotEmpty)
-                  Flexible(
-                    child: Text('Note: ${s.notes}',
-                        style: const TextStyle(color: Colors.white38, fontSize: 10),
-                        overflow: TextOverflow.ellipsis)),
-              ]),
-            ],
-          ],
-        ),
-      );
+  void _confirmDelete(SignalsViewModel vm, PriceActionLabel l) {
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: const Color(0xFF16213E),
+        title: const Text('Delete Pattern', style: TextStyle(color: Colors.white)),
+        content: Text('Delete "${l.type.replaceAll('_', ' ')}" at ${l.levelName}?',
+            style: const TextStyle(color: Colors.white70)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () { Navigator.pop(context); vm.deleteLabel(l.id!); },
+            child: const Text('Delete', style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
   }
 
-  Widget _levelChip(String label, double value, Color color) => Padding(
-        padding: const EdgeInsets.only(right: 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(label, style: const TextStyle(color: Colors.white38, fontSize: 10)),
-            Text(value.toStringAsFixed(2),
-                style: TextStyle(color: color, fontSize: 13, fontWeight: FontWeight.w600)),
-          ],
+  // ── Edit Panel ──────────────────────────────────────────────────────────
+
+  Widget _buildEditPanel(SignalsViewModel vm, PriceActionLabel l) {
+    final notesCtrl = _notesCtrl(l);
+    final descCtrl = _descCtrl(l);
+
+    return Container(
+      color: const Color(0xFF0F0F23),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Info row
+          Row(children: [
+            _detailChip('Level', '${l.levelName} @ ${l.levelPrice.toStringAsFixed(2)}'),
+            const SizedBox(width: 16),
+            _detailChip('Price at Detection', l.priceAtDetection.toStringAsFixed(2)),
+            const SizedBox(width: 16),
+            _detailChip('Confidence', '${(l.confidence * 100).toStringAsFixed(0)}%'),
+            if (l.direction.isNotEmpty) ...[
+              const SizedBox(width: 16),
+              _detailChip('Direction', l.direction),
+            ],
+          ]),
+          const SizedBox(height: 12),
+          // Editable type
+          const Text('✏️ Edit Pattern',
+              style: TextStyle(color: Color(0xFF387ADF), fontSize: 12, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          Row(children: [
+            // Type dropdown
+            const Text('Type: ', style: TextStyle(color: Colors.white38, fontSize: 11)),
+            _typeDropdown(vm, l),
+            const SizedBox(width: 16),
+            // Correctness toggle
+            const Text('Correct: ', style: TextStyle(color: Colors.white38, fontSize: 11)),
+            _correctnessToggle(vm, l),
+          ]),
+          const SizedBox(height: 10),
+          // Description editor
+          TextField(
+            controller: descCtrl,
+            style: const TextStyle(color: Colors.white, fontSize: 12),
+            maxLines: 2,
+            decoration: _inputDeco('Description (editable — this feeds the model)'),
+          ),
+          const SizedBox(height: 8),
+          // Notes editor
+          Row(children: [
+            Expanded(
+              child: TextField(
+                controller: notesCtrl,
+                style: const TextStyle(color: Colors.white, fontSize: 12),
+                decoration: _inputDeco('Your notes (e.g. "Level held well on retest")'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            ElevatedButton.icon(
+              onPressed: () {
+                vm.updateLabel(l.id!,
+                    description: descCtrl.text,
+                    userNotes: notesCtrl.text);
+              },
+              icon: const Icon(Icons.save, size: 14),
+              label: const Text('Save'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF387ADF),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                textStyle: const TextStyle(fontSize: 11),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 8),
+          const Text(
+            'Edits here refine what the model learns. Confirmed patterns with accurate descriptions improve signal quality.',
+            style: TextStyle(color: Colors.white24, fontSize: 10, fontStyle: FontStyle.italic),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _typeDropdown(SignalsViewModel vm, PriceActionLabel l) {
+    const types = ['BREAKOUT', 'BREAKDOWN', 'RETEST', 'FALSE_BREAKOUT',
+        'FALSE_BREAKDOWN', 'SR_FLIP', 'CONSOLIDATION', 'PULLBACK'];
+    return Container(
+      height: 30,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1A1A2E),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: const Color(0xFF2D3561)),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: types.contains(l.type) ? l.type : types.first,
+          dropdownColor: const Color(0xFF16213E),
+          style: const TextStyle(color: Colors.white, fontSize: 11),
+          items: types.map((t) => DropdownMenuItem(
+              value: t,
+              child: Text(t.replaceAll('_', ' '), style: TextStyle(color: _typeColor(t))))).toList(),
+          onChanged: (v) {
+            if (v != null && v != l.type) {
+              vm.updateLabel(l.id!, labelType: v);
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _correctnessToggle(SignalsViewModel vm, PriceActionLabel l) {
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      _toggleBtn('✓', const Color(0xFF00C897), l.userCorrect == true,
+          () => vm.updateLabel(l.id!, userCorrect: true)),
+      const SizedBox(width: 4),
+      _toggleBtn('✗', const Color(0xFFFF5252), l.userConfirmed && l.userCorrect != true,
+          () => vm.updateLabel(l.id!, userCorrect: false)),
+      const SizedBox(width: 4),
+      _toggleBtn('?', Colors.white38, !l.userConfirmed, null),
+    ]);
+  }
+
+  Widget _toggleBtn(String label, Color color, bool active, VoidCallback? onTap) => InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(4),
+        child: Container(
+          width: 26, height: 26,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? color.withOpacity(0.2) : Colors.transparent,
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: active ? color : const Color(0xFF2D3561)),
+          ),
+          child: Text(label, style: TextStyle(
+            color: active ? color : Colors.white24, fontSize: 12, fontWeight: FontWeight.bold)),
         ),
       );
+
+  Widget _detailChip(String label, String value) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(label, style: const TextStyle(color: Colors.white38, fontSize: 9)),
+          Text(value, style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w600)),
+        ],
+      );
+
+  InputDecoration _inputDeco(String label) => InputDecoration(
+        labelText: label,
+        labelStyle: const TextStyle(color: Colors.white38, fontSize: 11),
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(6),
+          borderSide: BorderSide(color: const Color(0xFF2D3561).withOpacity(0.5)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(6),
+          borderSide: const BorderSide(color: Color(0xFF387ADF)),
+        ),
+      );
+
+  Color _typeColor(String type) {
+    switch (type) {
+      case 'BREAKOUT': return const Color(0xFF00C897);
+      case 'BREAKDOWN': return const Color(0xFFFF5252);
+      case 'RETEST': return Colors.cyan;
+      case 'FALSE_BREAKOUT':
+      case 'FALSE_BREAKDOWN': return Colors.orange;
+      case 'SR_FLIP': return Colors.purple;
+      case 'CONSOLIDATION': return Colors.blueGrey;
+      case 'PULLBACK': return Colors.amber;
+      default: return Colors.white38;
+    }
+  }
 }

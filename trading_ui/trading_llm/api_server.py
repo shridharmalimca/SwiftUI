@@ -70,6 +70,17 @@ _TOKEN_FILE = os.path.join(os.path.expanduser("~"), ".trading_llm_token")
 _LOCAL_TOKEN_FILE = os.path.join(os.path.dirname(__file__), ".kite_token")
 _ws_clients: list[WebSocket] = []
 
+# ── NFO Instrument Cache ──────────────────────────────────────────────────────
+_nfo_cache = {
+    "instruments": [],       # full list from kite.instruments("NFO")
+    "fetched_date": None,    # date when cache was populated
+    "lock": threading.Lock(),
+}
+
+# ── Trade Positions ───────────────────────────────────────────────────────────
+_trade_id_counter = 0
+_positions: list[dict] = []  # open + closed positions
+
 
 def _save_token(token: str):
     """Save token to shared location and local fallback."""
@@ -280,6 +291,423 @@ def save_model_config(body: ModelConfig):
             else:
                 f.write(line)
     return {"status": "saved"}
+
+
+# ── NFO Instrument Helpers ────────────────────────────────────────────────────
+
+def _get_nfo_instruments(force: bool = False) -> list:
+    """Return cached NFO instrument list, refresh once per day."""
+    today = datetime.date.today()
+    with _nfo_cache["lock"]:
+        if not force and _nfo_cache["fetched_date"] == today and _nfo_cache["instruments"]:
+            return _nfo_cache["instruments"]
+    kite = _kite()
+    instruments = kite.instruments("NFO")
+    with _nfo_cache["lock"]:
+        _nfo_cache["instruments"] = instruments
+        _nfo_cache["fetched_date"] = today
+    return instruments
+
+
+def _option_expiries(instruments: list, underlying: str) -> list:
+    """Return sorted list of unique expiry dates for CE options of underlying."""
+    today = datetime.date.today()
+    expiries = sorted({
+        inst["expiry"] for inst in instruments
+        if inst["name"].upper() == underlying.upper()
+        and inst["instrument_type"] == "CE"
+        and inst["expiry"] >= today
+    })
+    return expiries
+
+
+def _get_lot_size(instruments: list, underlying: str) -> int:
+    """Return lot size for the underlying from instrument master."""
+    for inst in instruments:
+        if (inst["name"].upper() == underlying.upper()
+                and inst["instrument_type"] in ("CE", "PE")
+                and inst.get("lot_size", 0) > 0):
+            return inst["lot_size"]
+    return 1
+
+
+def _strike_gap(underlying: str) -> int:
+    """Return standard strike gap for underlying."""
+    gaps = {"NIFTY": 50, "BANKNIFTY": 100, "FINNIFTY": 50, "MIDCPNIFTY": 25}
+    return gaps.get(underlying.upper(), 50)
+
+
+def _compute_otm_strikes(spot: float, underlying: str, otm_count: int = 6):
+    """Compute OTM CE and PE strikes around spot."""
+    gap = _strike_gap(underlying)
+    atm = round(spot / gap) * gap
+    ce_strikes = [atm + gap * i for i in range(1, otm_count + 1)]
+    pe_strikes = [atm - gap * i for i in range(1, otm_count + 1)]
+    return {"atm": atm, "ce_strikes": ce_strikes, "pe_strikes": pe_strikes, "gap": gap}
+
+
+# ── Options Config Endpoint ──────────────────────────────────────────────────
+
+@app.get("/options/config")
+def options_config(underlying: str = "NIFTY"):
+    """Return available expiries, lot size, and strike info for an underlying."""
+    _require_auth()
+    try:
+        instruments = _get_nfo_instruments()
+        expiries = _option_expiries(instruments, underlying)
+        lot_size = _get_lot_size(instruments, underlying)
+        gap = _strike_gap(underlying)
+        expiry_strs = [e.isoformat() for e in expiries]
+        return {
+            "underlying": underlying.upper(),
+            "expiries": expiry_strs,
+            "lot_size": lot_size,
+            "strike_gap": gap,
+            "available_indices": ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"],
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/options/strikes/{underlying}")
+def options_strikes(underlying: str, expiry: str, otm_count: int = 6):
+    """Return OTM strikes + premiums for a given expiry."""
+    _require_auth()
+    try:
+        kite = _kite()
+        instruments = _get_nfo_instruments()
+        exp_date = datetime.date.fromisoformat(expiry)
+        # Get spot price
+        if not any(c.isdigit() for c in underlying):
+            fut = get_near_month_futures(kite, underlying)
+            spot = kite.ltp([f"NFO:{fut['tradingsymbol']}"])[f"NFO:{fut['tradingsymbol']}"]["last_price"]
+        else:
+            spot = kite.ltp([f"NFO:{underlying}"])[f"NFO:{underlying}"]["last_price"]
+
+        otm = _compute_otm_strikes(spot, underlying, otm_count)
+
+        # Build instrument lookup for this expiry
+        inst_map = {}
+        for inst in instruments:
+            if (inst["name"].upper() == underlying.upper()
+                    and inst["expiry"] == exp_date
+                    and inst["instrument_type"] in ("CE", "PE")):
+                key = (inst["strike"], inst["instrument_type"])
+                inst_map[key] = inst
+
+        # Collect tokens for batch quote
+        tokens_to_query = []
+        strike_info = []
+        for s in otm["ce_strikes"]:
+            inst = inst_map.get((s, "CE"))
+            if inst:
+                tokens_to_query.append(f"NFO:{inst['tradingsymbol']}")
+                strike_info.append({"strike": s, "type": "CE", "symbol": inst["tradingsymbol"], "token": inst["instrument_token"]})
+        for s in otm["pe_strikes"]:
+            inst = inst_map.get((s, "PE"))
+            if inst:
+                tokens_to_query.append(f"NFO:{inst['tradingsymbol']}")
+                strike_info.append({"strike": s, "type": "PE", "symbol": inst["tradingsymbol"], "token": inst["instrument_token"]})
+
+        # Batch quote (max ~200 at once)
+        quotes = kite.quote(tokens_to_query) if tokens_to_query else {}
+
+        results = []
+        for si in strike_info:
+            q = quotes.get(f"NFO:{si['symbol']}", {})
+            results.append({
+                "strike": si["strike"],
+                "type": si["type"],
+                "symbol": si["symbol"],
+                "token": si["token"],
+                "ltp": q.get("last_price", 0),
+                "oi": q.get("oi", 0),
+                "volume": q.get("volume", 0),
+            })
+
+        return {
+            "spot": spot,
+            "atm": otm["atm"],
+            "gap": otm["gap"],
+            "expiry": expiry,
+            "strikes": results,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ── Trade Execution Endpoints ─────────────────────────────────────────────────
+
+class PlaceTradeRequest(BaseModel):
+    underlying: str = "NIFTY"
+    expiry: str
+    strike: int
+    option_type: str   # CE or PE
+    lots: int = 1
+    tp_pct: float = 50.0
+    sl_pct: float = 30.0
+
+class CloseTradeRequest(BaseModel):
+    exit_reason: str = "MANUAL"  # MANUAL, SL, TP, SL_TRAIL, SIGNAL_FLIP
+
+
+@app.post("/trade/place")
+def place_trade(body: PlaceTradeRequest):
+    """Sell an option and track the position."""
+    _require_auth()
+    global _trade_id_counter
+    try:
+        kite = _kite()
+        instruments = _get_nfo_instruments()
+        exp_date = datetime.date.fromisoformat(body.expiry)
+
+        # Find the instrument
+        target = None
+        for inst in instruments:
+            if (inst["name"].upper() == body.underlying.upper()
+                    and inst["expiry"] == exp_date
+                    and inst["strike"] == body.strike
+                    and inst["instrument_type"] == body.option_type.upper()):
+                target = inst
+                break
+
+        if not target:
+            raise HTTPException(status_code=404, detail="Option instrument not found")
+
+        symbol = target["tradingsymbol"]
+        token = target["instrument_token"]
+        lot_size = target.get("lot_size", 1)
+        qty = body.lots * lot_size
+
+        # Get current premium
+        q = kite.quote([f"NFO:{symbol}"])
+        entry_price = q[f"NFO:{symbol}"]["last_price"]
+
+        # Place sell order
+        order_id = kite.place_order(
+            variety="regular",
+            exchange="NFO",
+            tradingsymbol=symbol,
+            transaction_type="SELL",
+            quantity=qty,
+            product="MIS",
+            order_type="MARKET",
+        )
+
+        tp_price = round(entry_price * (1 - body.tp_pct / 100), 2)
+        sl_price = round(entry_price * (1 + body.sl_pct / 100), 2)
+
+        _trade_id_counter += 1
+        position = {
+            "id": _trade_id_counter,
+            "underlying": body.underlying.upper(),
+            "symbol": symbol,
+            "token": token,
+            "strike": body.strike,
+            "option_type": body.option_type.upper(),
+            "lots": body.lots,
+            "lot_size": lot_size,
+            "qty": qty,
+            "entry_price": entry_price,
+            "current_price": entry_price,
+            "exit_price": None,
+            "pnl": 0.0,
+            "pnl_total": 0.0,
+            "tp_pct": body.tp_pct,
+            "sl_pct": body.sl_pct,
+            "tp_price": tp_price,
+            "sl_price": sl_price,
+            "status": "OPEN",
+            "entry_time": datetime.datetime.now().isoformat(),
+            "exit_time": None,
+            "exit_reason": None,
+            "order_id": str(order_id),
+        }
+        _positions.append(position)
+        return position
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/trade/close/{trade_id}")
+def close_trade(trade_id: int, body: CloseTradeRequest):
+    """Close an open position."""
+    _require_auth()
+    try:
+        pos = None
+        for p in _positions:
+            if p["id"] == trade_id and p["status"] == "OPEN":
+                pos = p
+                break
+        if not pos:
+            raise HTTPException(status_code=404, detail="Open position not found")
+
+        kite = _kite()
+        symbol = pos["symbol"]
+
+        # Get exit price
+        q = kite.quote([f"NFO:{symbol}"])
+        exit_price = q[f"NFO:{symbol}"]["last_price"]
+
+        # Place buy order to close
+        kite.place_order(
+            variety="regular",
+            exchange="NFO",
+            tradingsymbol=symbol,
+            transaction_type="BUY",
+            quantity=pos["qty"],
+            product="MIS",
+            order_type="MARKET",
+        )
+
+        pnl_per_unit = pos["entry_price"] - exit_price  # sell - buy for option selling
+        pos["exit_price"] = exit_price
+        pos["current_price"] = exit_price
+        pos["pnl"] = round(pnl_per_unit, 2)
+        pos["pnl_total"] = round(pnl_per_unit * pos["qty"], 2)
+        pos["status"] = "CLOSED"
+        pos["exit_time"] = datetime.datetime.now().isoformat()
+        pos["exit_reason"] = body.exit_reason
+        return pos
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/trade/positions")
+def get_positions(status: str = ""):
+    """Return positions. ?status=OPEN or ?status=CLOSED or all."""
+    if status:
+        return {"positions": [p for p in _positions if p["status"] == status.upper()]}
+    return {"positions": _positions}
+
+
+@app.post("/trade/simulate")
+def simulate_trades(body: PlaceTradeRequest, date: str = ""):
+    """Simulate option selling on historical data — returns position-like entries with P&L."""
+    _require_auth()
+    try:
+        kite = _kite()
+        instruments = _get_nfo_instruments()
+        exp_date = datetime.date.fromisoformat(body.expiry)
+
+        # Find CE and PE instruments
+        target_ce = target_pe = None
+        for inst in instruments:
+            if (inst["name"].upper() == body.underlying.upper()
+                    and inst["expiry"] == exp_date
+                    and inst["strike"] == body.strike):
+                if inst["instrument_type"] == "CE":
+                    target_ce = inst
+                elif inst["instrument_type"] == "PE":
+                    target_pe = inst
+
+        target = target_ce if body.option_type.upper() == "CE" else target_pe
+        if not target:
+            raise HTTPException(status_code=404, detail="Option instrument not found")
+
+        lot_size = target.get("lot_size", 1)
+        date_str = date or datetime.date.today().isoformat()
+        # Get intraday data for the option
+        raw = kite.historical_data(
+            target["instrument_token"],
+            date_str, date_str,
+            "15minute"
+        )
+        if not raw:
+            return {"positions": [], "message": "No data for this date"}
+
+        entry = raw[0]
+        entry_price = entry["open"]
+        tp_price = round(entry_price * (1 - body.tp_pct / 100), 2)
+        sl_price = round(entry_price * (1 + body.sl_pct / 100), 2)
+
+        sim_positions = []
+        global _trade_id_counter
+        _trade_id_counter += 1
+        pos = {
+            "id": _trade_id_counter,
+            "underlying": body.underlying.upper(),
+            "symbol": target["tradingsymbol"],
+            "token": target["instrument_token"],
+            "strike": body.strike,
+            "option_type": body.option_type.upper(),
+            "lots": body.lots,
+            "lot_size": lot_size,
+            "qty": body.lots * lot_size,
+            "entry_price": entry_price,
+            "current_price": entry_price,
+            "exit_price": None,
+            "pnl": 0.0,
+            "pnl_total": 0.0,
+            "tp_pct": body.tp_pct,
+            "sl_pct": body.sl_pct,
+            "tp_price": tp_price,
+            "sl_price": sl_price,
+            "status": "OPEN",
+            "entry_time": str(entry.get("date", date_str)),
+            "exit_time": None,
+            "exit_reason": None,
+            "order_id": "SIM",
+        }
+
+        # Walk through candles to check TP/SL
+        for candle in raw[1:]:
+            high = candle["high"]
+            low = candle["low"]
+            close = candle["close"]
+
+            # SL hit (price went above sl_price for sell position)
+            if high >= sl_price:
+                pos["exit_price"] = sl_price
+                pos["current_price"] = sl_price
+                pnl = entry_price - sl_price
+                pos["pnl"] = round(pnl, 2)
+                pos["pnl_total"] = round(pnl * pos["qty"], 2)
+                pos["status"] = "CLOSED"
+                pos["exit_time"] = str(candle.get("date", ""))
+                pos["exit_reason"] = "SL"
+                break
+
+            # TP hit (price went below tp_price for sell position)
+            if low <= tp_price:
+                pos["exit_price"] = tp_price
+                pos["current_price"] = tp_price
+                pnl = entry_price - tp_price
+                pos["pnl"] = round(pnl, 2)
+                pos["pnl_total"] = round(pnl * pos["qty"], 2)
+                pos["status"] = "CLOSED"
+                pos["exit_time"] = str(candle.get("date", ""))
+                pos["exit_reason"] = "TP"
+                break
+
+            # Update current price
+            pos["current_price"] = close
+            pnl = entry_price - close
+            pos["pnl"] = round(pnl, 2)
+            pos["pnl_total"] = round(pnl * pos["qty"], 2)
+
+        # If still open at end of day, close at last candle
+        if pos["status"] == "OPEN" and raw:
+            last = raw[-1]
+            pos["exit_price"] = last["close"]
+            pos["current_price"] = last["close"]
+            pnl = entry_price - last["close"]
+            pos["pnl"] = round(pnl, 2)
+            pos["pnl_total"] = round(pnl * pos["qty"], 2)
+            pos["status"] = "CLOSED"
+            pos["exit_time"] = str(last.get("date", ""))
+            pos["exit_reason"] = "EOD"
+
+        sim_positions.append(pos)
+        return {"positions": sim_positions}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 # ── Camarilla Levels ──────────────────────────────────────────────────────────
@@ -1270,6 +1698,39 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                 ltp_event = {"type": "ltp", "ltp": price, "zone": zone, "time": ts.strftime("%H:%M:%S")}
                 asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(ltp_event)), loop)
 
+                # Update open positions P&L from option ticks
+                opt_price = tick.get("last_price", 0)
+                for pos in _positions:
+                    if pos["status"] == "OPEN" and pos["token"] == tick["instrument_token"]:
+                        pos["current_price"] = opt_price
+                        pnl = pos["entry_price"] - opt_price
+                        pos["pnl"] = round(pnl, 2)
+                        pos["pnl_total"] = round(pnl * pos["qty"], 2)
+                        pnl_event = {
+                            "type": "position_update",
+                            "id": pos["id"],
+                            "current_price": opt_price,
+                            "pnl": pos["pnl"],
+                            "pnl_total": pos["pnl_total"],
+                        }
+                        asyncio.run_coroutine_threadsafe(
+                            websocket.send_text(json.dumps(pnl_event)), loop)
+                        # Auto SL/TP check
+                        if opt_price >= pos["sl_price"]:
+                            pos["exit_price"] = opt_price
+                            pos["status"] = "CLOSED"
+                            pos["exit_time"] = ts.isoformat()
+                            pos["exit_reason"] = "SL"
+                            asyncio.run_coroutine_threadsafe(
+                                websocket.send_text(json.dumps({"type": "position_closed", "position": pos})), loop)
+                        elif opt_price <= pos["tp_price"]:
+                            pos["exit_price"] = opt_price
+                            pos["status"] = "CLOSED"
+                            pos["exit_time"] = ts.isoformat()
+                            pos["exit_reason"] = "TP"
+                            asyncio.run_coroutine_threadsafe(
+                                websocket.send_text(json.dumps({"type": "position_closed", "position": pos})), loop)
+
                 if closed:
                     c_time = closed["time"].strftime("%H:%M") if hasattr(closed["time"], "strftime") else str(closed["time"])
                     candle = {**closed, "time": c_time}
@@ -1310,8 +1771,13 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(candle_event)), loop)
 
         def _on_connect(ws, resp):
-            ws.subscribe([tok])
-            ws.set_mode(ws.MODE_FULL, [tok])
+            # Subscribe to underlying + any open position option tokens
+            tokens_to_sub = [tok]
+            for pos in _positions:
+                if pos["status"] == "OPEN" and pos["token"] not in tokens_to_sub:
+                    tokens_to_sub.append(pos["token"])
+            ws.subscribe(tokens_to_sub)
+            ws.set_mode(ws.MODE_FULL, tokens_to_sub)
 
         def _on_error(ws, code, reason):
             asyncio.run_coroutine_threadsafe(

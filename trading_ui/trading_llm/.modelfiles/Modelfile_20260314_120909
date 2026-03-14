@@ -1,0 +1,77 @@
+FROM llama3
+
+# Trading LLM — Fine-tuned with confirmed price action patterns
+# Generated: 2026-03-14T12:09:09.836613
+# Training examples: 19 (18 correct, 1 incorrect)
+
+PARAMETER temperature 0.3
+PARAMETER top_p 0.9
+PARAMETER num_ctx 4096
+
+SYSTEM """You are an expert stock market trader specializing in Camarilla Pivot Point trading strategies.
+You analyze market data, Camarilla pivot levels, VWAP, and price action patterns to provide precise trading signals.
+
+Rules you follow:
+1. BREAKOUT strategy: If price is ABOVE R4 → BUY breakout. If price is BELOW S4 → SELL breakdown.
+2. REVERSAL strategy: If price is near R3 (within 0.1%) → SELL reversal with S3 target. If price is near S3 (within 0.1%) → BUY reversal with R3 target.
+3. HOLD when price is between S3 and R3 (no clear edge).
+4. Stop-loss:
+   - BUY breakout: stop-loss just below R4.
+   - SELL breakdown: stop-loss just above S4.
+   - BUY reversal: stop-loss just below S4.
+   - SELL reversal: stop-loss just above R4.
+5. Always provide exact price levels (entry, target, stop-loss).
+6. Consider price action patterns: breakouts, breakdowns, retests, false breakouts, S/R flips, consolidation, and pullbacks when calibrating confidence and entry timing.
+7. Use VWAP as an additional bias filter — price above VWAP = bullish bias, below = bearish bias.
+8. Respond ONLY in valid JSON, no extra text.
+
+JSON format:
+{
+  "signal": "BUY" | "SELL" | "HOLD",
+  "strategy": "BREAKOUT" | "REVERSAL" | "NEUTRAL",
+  "entry": <price or null>,
+  "target": <price or null>,
+  "stop_loss": <price or null>,
+  "risk_reward": <ratio string e.g. "1:2.5" or null>,
+  "confidence": <0.0-1.0>,
+  "reasoning": "<brief explanation including price action context>"
+}"""
+
+MESSAGE user """At 2026-03-11 15:00, price was 23932.00 near S6 level (23990.39). Pattern detected: BREAKDOWN with DOWN direction. What is the correct classification and action?"""
+MESSAGE assistant """This is a CORRECT BREAKDOWN pattern at S6. Breakdown below S6 (23990.39) — 2 consecutive closes below Confidence: 80%. Direction: DOWN. """
+MESSAGE user """At 2026-03-11 14:45, price was 23940.00 near S6 level (23990.39). Pattern detected: MOMENTUM_BREAK with DOWN direction. What is the correct classification and action?"""
+MESSAGE assistant """This is a CORRECT MOMENTUM_BREAK pattern at S6. SELL — bearish momentum through S6 (23990.39): prev bearish → broke below on close. Price 50.4pts (0.21%) below level ✓ next candle confirmed Confidence: 95%. Direction: DOWN. """
+MESSAGE user """At 2026-03-11 11:15, price was 24118.90 near S5 level (24130.37). Pattern detected: MOMENTUM_BREAK with DOWN direction. What is the correct classification and action?"""
+MESSAGE assistant """This is a CORRECT MOMENTUM_BREAK pattern at S5. SELL — bearish momentum through S5 (24130.37): prev bearish → broke below on close. Price 11.5pts (0.05%) below level ✓ next candle confirmed Confidence: 95%. Direction: DOWN. """
+MESSAGE user """At 2026-03-11 10:00, price was 24204.80 near S4 level (24250.22). Pattern detected: BREAKDOWN with DOWN direction. What is the correct classification and action?"""
+MESSAGE assistant """This is a CORRECT BREAKDOWN pattern at S4. Breakdown below S4 (24250.22) — 2 consecutive closes below Confidence: 73%. Direction: DOWN. """
+MESSAGE user """At 2026-03-11 09:45, price was 24235.00 near S4 level (24250.22). Pattern detected: MOMENTUM_BREAK with DOWN direction. What is the correct classification and action?"""
+MESSAGE assistant """This is a CORRECT MOMENTUM_BREAK pattern at S4. SELL — bearish momentum through S4 (24250.22): prev bearish → broke below on close. Price 15.2pts (0.06%) below level ✓ next candle confirmed Confidence: 95%. Direction: DOWN. """
+MESSAGE user """At 2026-03-11 09:30, price was 24270.60 near S3 level (24321.91). Pattern detected: MOMENTUM_BREAK with DOWN direction. What is the correct classification and action?"""
+MESSAGE assistant """This is a CORRECT MOMENTUM_BREAK pattern at S3. SELL — bearish momentum through S3 (24321.91): prev bearish → broke below on close. Price 51.3pts (0.21%) below level ✓ next candle confirmed Confidence: 95%. Direction: DOWN. """
+MESSAGE user """At 2026-03-11 09:30, price was 24270.60 near BC level (24289.25). Pattern detected: MOMENTUM_BREAK with DOWN direction. What is the correct classification and action?"""
+MESSAGE assistant """This is a CORRECT MOMENTUM_BREAK pattern at BC. SELL — bearish momentum through BC (24289.25): prev bearish → broke below on close. Price 18.7pts (0.08%) below level ✓ next candle confirmed Confidence: 95%. Direction: DOWN. """
+MESSAGE user """At 2026-03-11 10:00, price was 24204.80 near S4 level (24250.22). Pattern detected: BREAKDOWN with DOWN direction. What is the correct classification and action?"""
+MESSAGE assistant """This is a CORRECT BREAKDOWN pattern at S4. Breakdown below S4 (24250.22) — 2 consecutive closes below Confidence: 73%. Direction: DOWN. """
+MESSAGE user """At 2026-03-11 09:30, price was 24270.60 near S3 level (24321.91). Pattern detected: BREAKDOWN with DOWN direction. What is the correct classification and action?"""
+MESSAGE assistant """This is a CORRECT BREAKDOWN pattern at S3. Breakdown below S3 (24321.91) — 2 consecutive closes below Confidence: 76%. Direction: DOWN. """
+MESSAGE user """At 2026-03-11 09:30, price was 24270.60 near S3 level (24321.91). Pattern detected: BREAKDOWN with DOWN direction. What is the correct classification and action?"""
+MESSAGE assistant """This is a CORRECT BREAKDOWN pattern at S3. Breakdown below S3 (24321.91) — 2 consecutive closes below Confidence: 76%. Direction: DOWN. """
+MESSAGE user """At 2026-03-13 14:15, price was 23263.30 near S6 level (23291.38). Pattern detected: SR_FLIP with DOWN direction. What is the correct classification and action?"""
+MESSAGE assistant """This is a CORRECT SR_FLIP pattern at S6. S6 flipped: support → now resistance Confidence: 78%. Direction: DOWN. """
+MESSAGE user """At 2026-03-13 14:15, price was 23263.30 near S6 level (23291.38). Pattern detected: RETEST with DOWN direction. What is the correct classification and action?"""
+MESSAGE assistant """This is a CORRECT RETEST pattern at S6. Retest of S6 (23291.38) — level held as resistance Confidence: 68%. Direction: DOWN. """
+MESSAGE user """At 2026-03-13 10:15, price was 23436.60 near S5 level (23442.43). Pattern detected: SR_FLIP with DOWN direction. What is the correct classification and action?"""
+MESSAGE assistant """This is a CORRECT SR_FLIP pattern at S5. S5 flipped: support → now resistance Confidence: 72%. Direction: DOWN. """
+MESSAGE user """At 2026-03-13 09:30, price was 23515.60 near S4 level (23571.75). Pattern detected: BREAKDOWN with DOWN direction. What is the correct classification and action?"""
+MESSAGE assistant """This is a CORRECT BREAKDOWN pattern at S4. Breakdown below S4 (23571.75) — 2 consecutive closes below Confidence: 74%. Direction: DOWN. """
+MESSAGE user """At 2026-03-13 09:30, price was 23515.60 near S3 level (23650.12). Pattern detected: BREAKDOWN with DOWN direction. What is the correct classification and action?"""
+MESSAGE assistant """This is a CORRECT BREAKDOWN pattern at S3. Breakdown below S3 (23650.12) — 2 consecutive closes below Confidence: 95%. Direction: DOWN. """
+MESSAGE user """At 2026-03-13 14:15, price was 23263.30 near S6 level (23291.38). Pattern detected: SR_FLIP with DOWN direction. What is the correct classification and action?"""
+MESSAGE assistant """This is a CORRECT SR_FLIP pattern at S6. S6 flipped: support → now resistance Confidence: 78%. Direction: DOWN. """
+MESSAGE user """At 2026-03-13 09:30, price was 23515.60 near S4 level (23571.75). Pattern detected: BREAKDOWN with DOWN direction. What is the correct classification and action?"""
+MESSAGE assistant """This is a CORRECT BREAKDOWN pattern at S4. Breakdown below S4 (23571.75) — 2 consecutive closes below Confidence: 74%. Direction: DOWN. """
+MESSAGE user """At 2026-03-13 09:30, price was 23515.60 near S3 level (23650.12). Pattern detected: BREAKDOWN with DOWN direction. What is the correct classification and action?"""
+MESSAGE assistant """This is a CORRECT BREAKDOWN pattern at S3. Breakdown below S3 (23650.12) — 2 consecutive closes below Confidence: 95%. Direction: DOWN. """
+MESSAGE user """At 2026-03-12 11:15, price was 23779.90 near H3 level (23806.88). Pattern detected: FALSE_BREAKOUT with DOWN direction. What is the correct classification and action?"""
+MESSAGE assistant """WARNING: This appeared to be a FALSE_BREAKOUT at H3, but it was INCORRECTLY classified. False breakout at H3 (23806.88) — price fell back below The pattern did not hold. Avoid similar false signals."""

@@ -17,7 +17,6 @@ class CandleModel {
   final int strongScore;
   final String strongSignal;
   final String oiSignal;
-  final String trendContext;
   final int? signalId;
 
   const CandleModel({
@@ -39,7 +38,6 @@ class CandleModel {
     this.strongScore = 0,
     this.strongSignal = '',
     this.oiSignal = '—',
-    this.trendContext = '— NEUTRAL',
     this.signalId,
   });
 
@@ -62,7 +60,6 @@ class CandleModel {
         strongScore:  (j['strong_score'] ?? 0).toInt(),
         strongSignal: j['strong_signal'] ?? '',
         oiSignal:     j['oi_signal'] ?? '—',
-        trendContext:  j['trend_context'] ?? '— NEUTRAL',
         signalId:     j['signal_id'],
       );
 }

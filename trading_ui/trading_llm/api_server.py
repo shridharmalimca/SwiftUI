@@ -840,139 +840,6 @@ def _price_flow(c: dict, prev_candles: list) -> str:
     return "—"
 
 
-def _trend_context(candles: list, idx: int, window: int = 5) -> str:
-    """Classify the trend context using a rolling window of enriched candles.
-
-    Returns one of:
-      🔴 BEAR TREND      — sustained bearish, hold shorts
-      🔴 BEAR PULLBACK   — noise buy in bearish trend
-      🟢 BULL TREND      — sustained bullish, hold longs
-      🟢 BULL PULLBACK   — noise sell in bullish trend
-      ⚠️ WEAKENING       — trend losing steam, deeper pullback
-      🔄 REVERSAL        — high confidence reversal
-      — NEUTRAL          — no clear trend
-    """
-    if idx < 1:
-        return "— NEUTRAL"
-
-    start = max(0, idx - window + 1)
-    recent = candles[start:idx + 1]
-    if len(recent) < 2:
-        return "— NEUTRAL"
-
-    # Collect directional scores: positive = bullish, negative = bearish
-    dir_scores = []
-    for c in recent:
-        sig = c.get("strong_signal", "")
-        sc = c.get("strong_score", 0)
-        if "BUY" in sig and "SELL" not in sig:
-            dir_scores.append(sc)
-        elif "SELL" in sig:
-            dir_scores.append(-sc)
-        else:
-            dir_scores.append(0)
-
-    # Weighted average: last 2 candles get 2x weight for recent bias
-    n = len(dir_scores)
-    weights = [1.0] * n
-    if n >= 2:
-        weights[-1] = 2.0
-        weights[-2] = 2.0
-    weighted_sum = sum(d * w for d, w in zip(dir_scores, weights))
-    avg_dir = weighted_sum / sum(weights)
-    current_dir = dir_scores[-1]
-
-    # Count candles in dominant direction (lower threshold: ±20 instead of ±30)
-    dominant_sell = sum(1 for d in dir_scores if d < -20)
-    dominant_buy = sum(1 for d in dir_scores if d > 20)
-
-    # Last-3 candle momentum for emerging trends
-    last3 = dir_scores[-3:] if n >= 3 else dir_scores
-    last3_sell = sum(1 for d in last3 if d < -20)
-    last3_buy = sum(1 for d in last3 if d > 20)
-
-    # Body strength: compare current candle body to avg
-    cur = candles[idx]
-    cur_body = abs(cur.get("close", 0) - cur.get("open", 0))
-    bodies = [abs(c.get("close", 0) - c.get("open", 0)) for c in recent[:-1]]
-    avg_body = sum(bodies) / len(bodies) if bodies else 1
-    body_ratio = cur_body / avg_body if avg_body > 0 else 1
-
-    # Pullback depth: how much did this candle retrace vs recent swing?
-    closes = [c.get("close", 0) for c in recent]
-    swing = abs(closes[-1] - closes[0]) if len(closes) > 1 else 0
-    last_move = closes[-1] - closes[-2] if len(closes) > 1 else 0
-    retrace_pct = abs(last_move) / swing * 100 if swing > 0 else 0
-
-    # Volume check: low volume pullback = noise
-    vol_sig = cur.get("vol_signal", "")
-    low_vol = "LOW" in vol_sig
-
-    # OI check: does OI contradict the trend?
-    oi_sig = cur.get("oi_signal", "—")
-    oi_bull = "Long Build" in oi_sig or "Short Cover" in oi_sig
-    oi_bear = "Short Build" in oi_sig or "Long Unwind" in oi_sig
-
-    # ── Classification ──
-
-    # 1) Strong bearish trend (avg < -25, dominant ≥ 2)
-    if avg_dir < -25 and dominant_sell >= 2:
-        if current_dir >= 0:
-            if retrace_pct < 38.2 and body_ratio < 0.7 and (low_vol or not oi_bull):
-                return "🔴 BEAR PULLBACK"
-            elif retrace_pct < 50:
-                return "⚠️ WEAKENING"
-            else:
-                return "🔄 REVERSAL" if oi_bull else "⚠️ WEAKENING"
-        else:
-            return "🔴 BEAR TREND"
-
-    # 2) Strong bullish trend (avg > 25, dominant ≥ 2)
-    if avg_dir > 25 and dominant_buy >= 2:
-        if current_dir <= 0:
-            if retrace_pct < 38.2 and body_ratio < 0.7 and (low_vol or not oi_bear):
-                return "🟢 BULL PULLBACK"
-            elif retrace_pct < 50:
-                return "⚠️ WEAKENING"
-            else:
-                return "🔄 REVERSAL" if oi_bear else "⚠️ WEAKENING"
-        else:
-            return "🟢 BULL TREND"
-
-    # 3) Moderate trend (avg ±15, dominant ≥ 2)
-    if avg_dir < -15 and dominant_sell >= 2:
-        if current_dir >= 0:
-            return "🔴 BEAR PULLBACK" if (retrace_pct < 38.2 or low_vol) else "⚠️ WEAKENING"
-        return "🔴 BEAR TREND"
-
-    if avg_dir > 15 and dominant_buy >= 2:
-        if current_dir <= 0:
-            return "🟢 BULL PULLBACK" if (retrace_pct < 38.2 or low_vol) else "⚠️ WEAKENING"
-        return "🟢 BULL TREND"
-
-    # 4) Emerging trend: 2 of last 3 candles agree + current is strong (≥55)
-    cur_score = abs(current_dir)
-    if last3_sell >= 2 and current_dir < -20 and cur_score >= 55:
-        return "🔴 BEAR TREND"
-    if last3_buy >= 2 and current_dir > 20 and cur_score >= 55:
-        return "🟢 BULL TREND"
-
-    # 5) Single strong candle with confirmation (current ≥ 65 + prev agrees)
-    if n >= 2 and cur_score >= 65:
-        prev_dir = dir_scores[-2]
-        if current_dir < -20 and prev_dir < -20:
-            return "🔴 BEAR TREND"
-        if current_dir > 20 and prev_dir > 20:
-            return "🟢 BULL TREND"
-        # Strong candle but prev disagrees — emerging
-        if current_dir < -55:
-            return "🔴 BEAR TREND"
-        if current_dir > 55:
-            return "🟢 BULL TREND"
-
-    return "— NEUTRAL"
-
-
 def _strong_signal(c: dict, prev: dict = None, lv = None) -> tuple:
     """Combine all factors into a 0-100 score and final signal label.
     Returns (score, label) e.g. (85, "STRONG SELL 85")."""
@@ -1105,85 +972,6 @@ def _strong_signal(c: dict, prev: dict = None, lv = None) -> tuple:
             return score, "WEAK SELL %d" % score
         else:
             return score, "WEAK — %d" % score
-
-
-def _context_adjust_signal(c: dict) -> None:
-    """Adjust strong_signal/strong_score based on trend_context (in-place).
-
-    Rules:
-      PULLBACK + signal opposes trend → score × 0.6
-      TREND + signal aligns           → score × 1.1 (cap 100)
-      WEAKENING                       → score × 0.85
-      REVERSAL / NEUTRAL              → no change
-    """
-    ctx = c.get("trend_context", "")
-    sig = c.get("strong_signal", "")
-    score = c.get("strong_score", 0)
-
-    if not ctx or "NEUTRAL" in ctx:
-        return
-
-    is_buy_sig = "BUY" in sig and "SELL" not in sig
-    is_sell_sig = "SELL" in sig
-    is_bear_ctx = "BEAR" in ctx
-    is_bull_ctx = "BULL" in ctx
-    is_pullback = "PULLBACK" in ctx
-    is_trend = "TREND" in ctx and not is_pullback
-    is_weakening = "WEAKENING" in ctx
-    is_reversal = "REVERSAL" in ctx
-
-    multiplier = 1.0
-
-    if is_pullback:
-        # Signal opposes the trend → penalise heavily
-        if is_bear_ctx and is_buy_sig:
-            multiplier = 0.6
-        elif is_bull_ctx and is_sell_sig:
-            multiplier = 0.6
-        # Signal aligns with trend during pullback → mild boost
-        elif is_bear_ctx and is_sell_sig:
-            multiplier = 1.05
-        elif is_bull_ctx and is_buy_sig:
-            multiplier = 1.05
-    elif is_trend:
-        # Signal aligns with trend → confidence boost
-        if is_bear_ctx and is_sell_sig:
-            multiplier = 1.1
-        elif is_bull_ctx and is_buy_sig:
-            multiplier = 1.1
-        # Signal opposes strong trend → penalise
-        elif is_bear_ctx and is_buy_sig:
-            multiplier = 0.7
-        elif is_bull_ctx and is_sell_sig:
-            multiplier = 0.7
-    elif is_weakening:
-        multiplier = 0.85
-    elif is_reversal:
-        return  # genuine flip — keep as-is
-
-    if multiplier == 1.0:
-        return
-
-    new_score = max(0, min(100, round(score * multiplier)))
-    c["strong_score"] = new_score
-
-    # Re-label based on new score
-    if is_buy_sig:
-        if new_score >= 80:
-            c["strong_signal"] = "STRONG BUY %d" % new_score
-        elif new_score >= 60:
-            c["strong_signal"] = "BUY %d" % new_score
-        else:
-            c["strong_signal"] = "WEAK BUY %d" % new_score
-    elif is_sell_sig:
-        if new_score >= 80:
-            c["strong_signal"] = "STRONG SELL %d" % new_score
-        elif new_score >= 60:
-            c["strong_signal"] = "SELL %d" % new_score
-        else:
-            c["strong_signal"] = "WEAK SELL %d" % new_score
-    else:
-        c["strong_signal"] = "WEAK — %d" % new_score
 
 
 def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels,
@@ -1353,14 +1141,6 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             score, label = _strong_signal(c, prev=prev_c, lv=lv)
             c["strong_score"] = score
             c["strong_signal"] = label
-
-        # Trend context classification (needs strong_signal from all candles)
-        for i, c in enumerate(candles):
-            c["trend_context"] = _trend_context(candles, i)
-
-        # Context-adjust the final signal (uses trend_context to modify score)
-        for c in candles:
-            _context_adjust_signal(c)
 
         return {"symbol": sym, "interval": interval, "date": date_str, "candles": candles, "levels": lv.as_dict()}
     except Exception as e:
@@ -1987,10 +1767,6 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     enriched["strong_score"] = score
                     enriched["strong_signal"] = label
                     state["closed_candles"].append(enriched)
-                    # Trend context (uses full closed_candles list)
-                    idx = len(state["closed_candles"]) - 1
-                    enriched["trend_context"] = _trend_context(state["closed_candles"], idx)
-                    _context_adjust_signal(enriched)
                     candle_event = {"type": "candle_close", "candle": enriched}
                     asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(candle_event)), loop)
 

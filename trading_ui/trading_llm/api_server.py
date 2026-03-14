@@ -65,15 +65,53 @@ _state = {
     "user_name": "",
     "logged_in": False,
 }
-_TOKEN_FILE = os.path.join(os.path.dirname(__file__), ".kite_token")
+# Shared token file in home dir (avoids per-worktree mismatch)
+_TOKEN_FILE = os.path.join(os.path.expanduser("~"), ".trading_llm_token")
+_LOCAL_TOKEN_FILE = os.path.join(os.path.dirname(__file__), ".kite_token")
 _ws_clients: list[WebSocket] = []
 
-# Load token from file on startup
-if os.path.exists(_TOKEN_FILE):
-    tok = open(_TOKEN_FILE).read().strip()
-    if tok:
-        _state["access_token"] = tok
+
+def _save_token(token: str):
+    """Save token to shared location and local fallback."""
+    with open(_TOKEN_FILE, "w") as f:
+        f.write(token)
+    with open(_LOCAL_TOKEN_FILE, "w") as f:
+        f.write(token)
+
+
+def _clear_token():
+    """Clear token from all storage locations."""
+    for path in (_TOKEN_FILE, _LOCAL_TOKEN_FILE):
+        if os.path.exists(path):
+            os.remove(path)
+
+
+# Load token from shared file on startup (fall back to local)
+_startup_token = ""
+for _tf in (_TOKEN_FILE, _LOCAL_TOKEN_FILE):
+    if os.path.exists(_tf):
+        _tok = open(_tf).read().strip()
+        if _tok:
+            _startup_token = _tok
+            break
+
+if _startup_token:
+    # Validate token before trusting it
+    try:
+        from kiteconnect import KiteConnect as _KC
+        _k = _KC(api_key=_state["api_key"], timeout=5)
+        _k.set_access_token(_startup_token)
+        _profile = _k.profile()
+        _state["access_token"] = _startup_token
+        _state["user_name"] = _profile.get("user_name", "")
         _state["logged_in"] = True
+        _save_token(_startup_token)  # sync to both locations
+        print(f"[Auth] Startup: logged in as {_state['user_name']}")
+    except Exception as _e:
+        print(f"[Auth] Startup: stored token invalid ({_e}), clearing")
+        _clear_token()
+        _state["access_token"] = ""
+        _state["logged_in"] = False
 
 
 # ── Pydantic models ───────────────────────────────────────────────────────────
@@ -147,8 +185,7 @@ def save_credentials(creds: Credentials):
     if creds.access_token is not None:
         _state["access_token"] = creds.access_token
         _state["logged_in"] = bool(creds.access_token)
-        with open(_TOKEN_FILE, "w") as f:
-            f.write(creds.access_token)
+        _save_token(creds.access_token)
     # Persist to config.py
     cfg_path = os.path.join(os.path.dirname(__file__), "config.py")
     lines = open(cfg_path).readlines()
@@ -187,8 +224,7 @@ def complete_login(body: CompleteLogin):
     _state["access_token"] = token
     _state["user_name"] = profile
     _state["logged_in"] = True
-    with open(_TOKEN_FILE, "w") as f:
-        f.write(token)
+    _save_token(token)
     return {"status": "logged_in", "user_name": profile, "access_token": token}
 
 
@@ -204,6 +240,7 @@ def auth_status():
         except Exception as e:
             _state["logged_in"] = False
             _state["access_token"] = ""
+            _clear_token()
             return {"logged_in": False, "user_name": "", "error": "Session expired: %s" % str(e)}
     return {"logged_in": False, "user_name": ""}
 
@@ -213,8 +250,7 @@ def logout():
     _state["logged_in"] = False
     _state["access_token"] = ""
     _state["user_name"] = ""
-    if os.path.exists(_TOKEN_FILE):
-        os.remove(_TOKEN_FILE)
+    _clear_token()
     return {"status": "logged_out"}
 
 

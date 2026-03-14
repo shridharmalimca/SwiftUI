@@ -635,7 +635,7 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             prev = get_prev_day_ohlc(kite, tok)
 
         lv = camarilla.calculate(prev["high"], prev["low"], prev["close"])
-        raw     = kite.historical_data(tok, date_str, date_str, "%dminute" % interval)
+        raw     = kite.historical_data(tok, date_str, date_str, "%dminute" % interval, oi=True)
 
         candles = []
         candles_raw = []
@@ -647,6 +647,7 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
                 "low":    c["low"],
                 "close":  c["close"],
                 "volume": c["volume"],
+                "oi":     c.get("oi", 0),
             }
             candles_raw.append(candle)
 
@@ -675,6 +676,32 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             score, label = _strong_signal(c, prev=prev_c, lv=lv)
             c["strong_score"] = score
             c["strong_signal"] = label
+
+        # OI activity classification (price + OI change)
+        for i, c in enumerate(candles):
+            oi_now = c.get("oi", 0)
+            if i == 0 or oi_now == 0:
+                c["oi_signal"] = "—"
+                continue
+            oi_prev = candles[i - 1].get("oi", 0)
+            if oi_prev == 0:
+                c["oi_signal"] = "—"
+                continue
+            oi_chg = oi_now - oi_prev
+            price_up = c["close"] > candles[i - 1]["close"]
+            oi_pct = abs(oi_chg) / oi_prev * 100 if oi_prev > 0 else 0
+            oi_tag = "%.1f%%" % oi_pct if oi_pct >= 0.1 else ""
+
+            if oi_chg > 0 and price_up:
+                c["oi_signal"] = "Long Build ↑ %s" % oi_tag
+            elif oi_chg < 0 and price_up:
+                c["oi_signal"] = "Short Cover ↑ %s" % oi_tag
+            elif oi_chg > 0 and not price_up:
+                c["oi_signal"] = "Short Build ↓ %s" % oi_tag
+            elif oi_chg < 0 and not price_up:
+                c["oi_signal"] = "Long Unwind ↓ %s" % oi_tag
+            else:
+                c["oi_signal"] = "—"
 
         return {"symbol": sym, "interval": interval, "date": date_str, "candles": candles, "levels": lv.as_dict()}
     except Exception as e:

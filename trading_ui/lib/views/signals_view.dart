@@ -14,7 +14,6 @@ class _SignalsViewState extends State<SignalsView> {
   int? _expandedId;
   final Map<int, TextEditingController> _notesCtrls = {};
   final Map<int, TextEditingController> _descCtrls = {};
-  final _symbolCtrl = TextEditingController(text: 'NIFTY');
 
   @override
   void initState() {
@@ -28,7 +27,6 @@ class _SignalsViewState extends State<SignalsView> {
   void dispose() {
     for (final c in _notesCtrls.values) c.dispose();
     for (final c in _descCtrls.values) c.dispose();
-    _symbolCtrl.dispose();
     super.dispose();
   }
 
@@ -46,17 +44,6 @@ class _SignalsViewState extends State<SignalsView> {
       backgroundColor: const Color(0xFF1A1A2E),
       body: Column(
         children: [
-          _buildAnalyseBar(vm),
-          if (vm.analysing)
-            const LinearProgressIndicator(color: Color(0xFF7B2DDB), backgroundColor: Color(0xFF2A2A3E)),
-          if (vm.analyseMsg.isNotEmpty)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
-              color: const Color(0xFF0F0F23),
-              child: Text(vm.analyseMsg,
-                  style: const TextStyle(color: Colors.white54, fontSize: 11)),
-            ),
           _buildStatsRow(vm),
           _buildFilterRow(vm),
           const Divider(height: 1, color: Color(0xFF2D3561)),
@@ -108,166 +95,6 @@ class _SignalsViewState extends State<SignalsView> {
       ),
     );
   }
-
-  // ── Analyse Bar (date picker + symbol config) ──────────────────────────────
-
-  Future<void> _pickDate(SignalsViewModel vm) async {
-    final now = DateTime.now();
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: vm.selectedDate ?? now,
-      firstDate: now.subtract(const Duration(days: 365)),
-      lastDate: now,
-      builder: (context, child) => Theme(
-        data: ThemeData.dark().copyWith(
-          colorScheme: const ColorScheme.dark(
-            primary: Color(0xFF7B2DDB),
-            surface: Color(0xFF16213E),
-          ),
-        ),
-        child: child!,
-      ),
-    );
-    if (picked != null) vm.setSelectedDate(picked);
-  }
-
-  Widget _buildAnalyseBar(SignalsViewModel vm) => Container(
-        color: const Color(0xFF16213E),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Row(
-          children: [
-            // Symbol
-            SizedBox(
-              width: 100,
-              child: TextField(
-                controller: _symbolCtrl,
-                style: const TextStyle(color: Colors.white, fontSize: 13),
-                decoration: _inputDeco('Symbol'),
-                onSubmitted: (v) => vm.setSymbol(v),
-              ),
-            ),
-            const SizedBox(width: 8),
-            // Exchange dropdown
-            _configDropdown<String>(
-              value: vm.exchange,
-              items: const ['NFO', 'NSE', 'BSE'],
-              onChanged: (v) => vm.setExchange(v!),
-            ),
-            const SizedBox(width: 8),
-            // Interval dropdown
-            _configDropdown<int>(
-              value: vm.interval,
-              items: const [1, 3, 5, 15, 30, 60],
-              onChanged: (v) => vm.setInterval(v!),
-              display: (v) => '${v}m',
-            ),
-            const SizedBox(width: 8),
-            // Date picker
-            InkWell(
-              onTap: () => _pickDate(vm),
-              borderRadius: BorderRadius.circular(8),
-              child: Container(
-                height: 34,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF0F0F1E),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: vm.selectedDate != null
-                        ? const Color(0xFF7B2DDB)
-                        : const Color(0xFF2D3561),
-                  ),
-                ),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.calendar_today, size: 14,
-                      color: vm.selectedDate != null ? const Color(0xFF7B2DDB) : Colors.white54),
-                  const SizedBox(width: 6),
-                  Text(
-                    vm.selectedDate != null
-                        ? '${vm.selectedDate!.year}-${vm.selectedDate!.month.toString().padLeft(2, '0')}-${vm.selectedDate!.day.toString().padLeft(2, '0')}'
-                        : 'Select Date',
-                    style: TextStyle(
-                      color: vm.selectedDate != null ? const Color(0xFF7B2DDB) : Colors.white54,
-                      fontSize: 12,
-                    ),
-                  ),
-                  if (vm.selectedDate != null) ...[
-                    const SizedBox(width: 4),
-                    InkWell(
-                      onTap: () => vm.setSelectedDate(null),
-                      child: const Icon(Icons.close, size: 14, color: Colors.white38),
-                    ),
-                  ],
-                ]),
-              ),
-            ),
-            const SizedBox(width: 12),
-            // Analyse button
-            ElevatedButton.icon(
-              onPressed: vm.analysing || vm.selectedDate == null
-                  ? null
-                  : () { vm.setSymbol(_symbolCtrl.text.trim()); vm.analyseDate(); },
-              icon: const Icon(Icons.psychology, size: 16),
-              label: Text(vm.analysing ? 'Analysing...' : 'Analyse Date',
-                  style: const TextStyle(fontSize: 12)),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF7B2DDB),
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                minimumSize: Size.zero,
-                disabledBackgroundColor: const Color(0xFF7B2DDB).withOpacity(0.3),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-            ),
-            const Spacer(),
-            // Load all labels (no date filter)
-            ElevatedButton.icon(
-              onPressed: vm.loading ? null : () {
-                vm.setSymbol(_symbolCtrl.text.trim());
-                vm.loadLabels();
-              },
-              icon: const Icon(Icons.list_alt, size: 14),
-              label: const Text('Load All', style: TextStyle(fontSize: 11)),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF387ADF),
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                minimumSize: Size.zero,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-              ),
-            ),
-          ],
-        ),
-      );
-
-  Widget _configDropdown<T>({
-    required T value,
-    required List<T> items,
-    required ValueChanged<T?> onChanged,
-    String Function(T)? display,
-  }) =>
-      Container(
-        height: 34,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        decoration: BoxDecoration(
-          color: const Color(0xFF0F0F1E),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: const Color(0xFF2D3561)),
-        ),
-        child: DropdownButtonHideUnderline(
-          child: DropdownButton<T>(
-            value: value,
-            dropdownColor: const Color(0xFF16213E),
-            style: const TextStyle(color: Colors.white, fontSize: 12),
-            items: items
-                .map((v) => DropdownMenuItem<T>(
-                    value: v,
-                    child: Text(display != null ? display(v) : v.toString())))
-                .toList(),
-            onChanged: onChanged,
-          ),
-        ),
-      );
 
   // ── Stats Row ─────────────────────────────────────────────────────────────
 

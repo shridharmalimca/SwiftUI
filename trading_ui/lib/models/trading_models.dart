@@ -11,6 +11,8 @@ class CandleModel {
   final String reason;
   final String trend;
   final String volSignal;
+  final int buyPressure;
+  final int sellPressure;
   final int? signalId;
 
   const CandleModel({
@@ -26,23 +28,27 @@ class CandleModel {
     this.reason = '',
     this.trend = '—',
     this.volSignal = '—',
+    this.buyPressure = 50,
+    this.sellPressure = 50,
     this.signalId,
   });
 
   factory CandleModel.fromJson(Map<String, dynamic> j) => CandleModel(
-        time:      j['time'] ?? '',
-        open:      (j['open'] ?? 0).toDouble(),
-        high:      (j['high'] ?? 0).toDouble(),
-        low:       (j['low'] ?? 0).toDouble(),
-        close:     (j['close'] ?? 0).toDouble(),
-        volume:    (j['volume'] ?? 0).toInt(),
-        zone:      j['zone'] ?? '',
-        signal:    j['signal'] ?? '',
-        strategy:  j['strategy'] ?? '',
-        reason:    j['reason'] ?? '',
-        trend:     j['trend'] ?? '—',
-        volSignal: j['vol_signal'] ?? '—',
-        signalId:  j['signal_id'],
+        time:         j['time'] ?? '',
+        open:         (j['open'] ?? 0).toDouble(),
+        high:         (j['high'] ?? 0).toDouble(),
+        low:          (j['low'] ?? 0).toDouble(),
+        close:        (j['close'] ?? 0).toDouble(),
+        volume:       (j['volume'] ?? 0).toInt(),
+        zone:         j['zone'] ?? '',
+        signal:       j['signal'] ?? '',
+        strategy:     j['strategy'] ?? '',
+        reason:       j['reason'] ?? '',
+        trend:        j['trend'] ?? '—',
+        volSignal:    j['vol_signal'] ?? '—',
+        buyPressure:  (j['buy_pressure'] ?? 50).toInt(),
+        sellPressure: (j['sell_pressure'] ?? 50).toInt(),
+        signalId:     j['signal_id'],
       );
 }
 

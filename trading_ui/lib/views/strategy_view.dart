@@ -263,7 +263,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  const cols = ['Time', 'O', 'H', 'L', 'C', 'Vol', 'Trend', 'Zone', 'Signal', 'Strategy', 'Reason'];
+  const cols = ['Time', 'Close', 'Buy%', 'Sell%', 'Vol', 'Trend', 'Zone', 'Signal', 'Strategy', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -430,17 +430,16 @@ class _StrategyViewState extends State<StrategyView> {
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         child: Row(
           children: [
-            _cell(cells[0], 130,  header: header),   // Time (date+time)
-            _cell(cells[1], 72,  header: header),   // O
-            _cell(cells[2], 72,  header: header),   // H
-            _cell(cells[3], 72,  header: header),   // L
-            _cell(cells[4], 72,  header: header),   // C
-            _cell(cells[5], 100, header: header),   // Vol
-            _cell(cells[6], 52,  header: header),   // Trend
-            _cell(cells[7], 100, header: header),   // Zone
-            _cell(cells[8], 60,  header: header),   // Signal
-            _cell(cells[9], 88,  header: header),   // Strategy
-            Expanded(child: Text(cells[10],
+            _cell(cells[0], 130,  header: header),   // Time
+            _cell(cells[1], 72,  header: header),    // Close
+            _cell(cells[2], 52,  header: header),    // Buy%
+            _cell(cells[3], 52,  header: header),    // Sell%
+            _cell(cells[4], 100, header: header),    // Vol
+            _cell(cells[5], 52,  header: header),    // Trend
+            _cell(cells[6], 100, header: header),    // Zone
+            _cell(cells[7], 60,  header: header),    // Signal
+            _cell(cells[8], 88,  header: header),    // Strategy
+            Expanded(child: Text(cells[9],
                 style: TextStyle(
                     color: header ? Colors.white70 : Colors.white54,
                     fontSize: header ? 11 : 12,
@@ -464,6 +463,16 @@ class _StrategyViewState extends State<StrategyView> {
             : c.volSignal.contains('LOW')
                 ? Colors.white24
                 : Colors.white38;
+    final buyColor = c.buyPressure >= 60
+        ? const Color(0xFF00C897)
+        : c.buyPressure >= 40
+            ? Colors.white54
+            : const Color(0xFFFF5252);
+    final sellColor = c.sellPressure >= 60
+        ? const Color(0xFFFF5252)
+        : c.sellPressure >= 40
+            ? Colors.white54
+            : const Color(0xFF00C897);
     return Container(
       decoration: BoxDecoration(
         color: highlight ? const Color(0xFF16213E) : Colors.transparent,
@@ -473,10 +482,9 @@ class _StrategyViewState extends State<StrategyView> {
       child: Row(
         children: [
           _cell(c.time,                        130),
-          _cell(c.open.toStringAsFixed(2),     72),
-          _cell(c.high.toStringAsFixed(2),     72, color: const Color(0xFF00C897)),
-          _cell(c.low.toStringAsFixed(2),      72, color: const Color(0xFFFF5252)),
           _cell(c.close.toStringAsFixed(2),    72, bold: true),
+          _cell('${c.buyPressure}%',           52, color: buyColor, bold: c.buyPressure >= 60),
+          _cell('${c.sellPressure}%',          52, color: sellColor, bold: c.sellPressure >= 60),
           _cell(c.volSignal,                   100, color: volColor),
           SizedBox(width: 52, child: Text(trendIcon,
               style: TextStyle(color: trendColor, fontSize: 13))),

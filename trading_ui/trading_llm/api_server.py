@@ -852,12 +852,12 @@ def _trend_context(candles: list, idx: int, window: int = 5) -> str:
       🔄 REVERSAL        — high confidence reversal
       — NEUTRAL          — no clear trend
     """
-    if idx < 2:
+    if idx < 1:
         return "— NEUTRAL"
 
     start = max(0, idx - window + 1)
     recent = candles[start:idx + 1]
-    if len(recent) < 3:
+    if len(recent) < 2:
         return "— NEUTRAL"
 
     # Collect directional scores: positive = bullish, negative = bearish
@@ -872,12 +872,24 @@ def _trend_context(candles: list, idx: int, window: int = 5) -> str:
         else:
             dir_scores.append(0)
 
-    avg_dir = sum(dir_scores) / len(dir_scores)
+    # Weighted average: last 2 candles get 2x weight for recent bias
+    n = len(dir_scores)
+    weights = [1.0] * n
+    if n >= 2:
+        weights[-1] = 2.0
+        weights[-2] = 2.0
+    weighted_sum = sum(d * w for d, w in zip(dir_scores, weights))
+    avg_dir = weighted_sum / sum(weights)
     current_dir = dir_scores[-1]
 
-    # Count consecutive candles in dominant direction
-    dominant_sell = sum(1 for d in dir_scores if d < -30)
-    dominant_buy = sum(1 for d in dir_scores if d > 30)
+    # Count candles in dominant direction (lower threshold: ±20 instead of ±30)
+    dominant_sell = sum(1 for d in dir_scores if d < -20)
+    dominant_buy = sum(1 for d in dir_scores if d > 20)
+
+    # Last-3 candle momentum for emerging trends
+    last3 = dir_scores[-3:] if n >= 3 else dir_scores
+    last3_sell = sum(1 for d in last3 if d < -20)
+    last3_buy = sum(1 for d in last3 if d > 20)
 
     # Body strength: compare current candle body to avg
     cur = candles[idx]
@@ -903,10 +915,9 @@ def _trend_context(candles: list, idx: int, window: int = 5) -> str:
 
     # ── Classification ──
 
-    # Strong bearish trend
-    if avg_dir < -35 and dominant_sell >= 3:
+    # 1) Strong bearish trend (avg < -25, dominant ≥ 2)
+    if avg_dir < -25 and dominant_sell >= 2:
         if current_dir >= 0:
-            # Current candle is bullish in a bearish trend
             if retrace_pct < 38.2 and body_ratio < 0.7 and (low_vol or not oi_bull):
                 return "🔴 BEAR PULLBACK"
             elif retrace_pct < 50:
@@ -916,10 +927,9 @@ def _trend_context(candles: list, idx: int, window: int = 5) -> str:
         else:
             return "🔴 BEAR TREND"
 
-    # Strong bullish trend
-    if avg_dir > 35 and dominant_buy >= 3:
+    # 2) Strong bullish trend (avg > 25, dominant ≥ 2)
+    if avg_dir > 25 and dominant_buy >= 2:
         if current_dir <= 0:
-            # Current candle is bearish in a bullish trend
             if retrace_pct < 38.2 and body_ratio < 0.7 and (low_vol or not oi_bear):
                 return "🟢 BULL PULLBACK"
             elif retrace_pct < 50:
@@ -929,16 +939,36 @@ def _trend_context(candles: list, idx: int, window: int = 5) -> str:
         else:
             return "🟢 BULL TREND"
 
-    # Moderate trend
-    if avg_dir < -20 and dominant_sell >= 2:
-        if current_dir >= 0 and retrace_pct < 38.2 and low_vol:
-            return "🔴 BEAR PULLBACK"
-        return "🔴 BEAR TREND" if current_dir < 0 else "— NEUTRAL"
+    # 3) Moderate trend (avg ±15, dominant ≥ 2)
+    if avg_dir < -15 and dominant_sell >= 2:
+        if current_dir >= 0:
+            return "🔴 BEAR PULLBACK" if (retrace_pct < 38.2 or low_vol) else "⚠️ WEAKENING"
+        return "🔴 BEAR TREND"
 
-    if avg_dir > 20 and dominant_buy >= 2:
-        if current_dir <= 0 and retrace_pct < 38.2 and low_vol:
-            return "🟢 BULL PULLBACK"
-        return "🟢 BULL TREND" if current_dir > 0 else "— NEUTRAL"
+    if avg_dir > 15 and dominant_buy >= 2:
+        if current_dir <= 0:
+            return "🟢 BULL PULLBACK" if (retrace_pct < 38.2 or low_vol) else "⚠️ WEAKENING"
+        return "🟢 BULL TREND"
+
+    # 4) Emerging trend: 2 of last 3 candles agree + current is strong (≥55)
+    cur_score = abs(current_dir)
+    if last3_sell >= 2 and current_dir < -20 and cur_score >= 55:
+        return "🔴 BEAR TREND"
+    if last3_buy >= 2 and current_dir > 20 and cur_score >= 55:
+        return "🟢 BULL TREND"
+
+    # 5) Single strong candle with confirmation (current ≥ 65 + prev agrees)
+    if n >= 2 and cur_score >= 65:
+        prev_dir = dir_scores[-2]
+        if current_dir < -20 and prev_dir < -20:
+            return "🔴 BEAR TREND"
+        if current_dir > 20 and prev_dir > 20:
+            return "🟢 BULL TREND"
+        # Strong candle but prev disagrees — emerging
+        if current_dir < -55:
+            return "🔴 BEAR TREND"
+        if current_dir > 55:
+            return "🟢 BULL TREND"
 
     return "— NEUTRAL"
 

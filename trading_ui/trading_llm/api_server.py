@@ -527,7 +527,12 @@ def _strong_signal(c: dict, prev: dict = None, lv = None) -> tuple:
         return sell_score, "%s %d" % (label, sell_score)
     else:
         score = max(buy_score, sell_score)
-        return score, "WEAK %d" % score
+        if buy_score > sell_score + 5:
+            return score, "WEAK BUY %d" % score
+        elif sell_score > buy_score + 5:
+            return score, "WEAK SELL %d" % score
+        else:
+            return score, "WEAK — %d" % score
 
 
 def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels,

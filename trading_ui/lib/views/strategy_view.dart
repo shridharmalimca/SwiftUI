@@ -525,6 +525,12 @@ class _StrategyViewState extends State<StrategyView> {
     } else if (label.startsWith('SELL')) {
       bg = const Color(0xFFFF5252).withOpacity(0.3);
       fg = const Color(0xFFFF5252);
+    } else if (label.contains('WEAK BUY')) {
+      bg = const Color(0xFF00C897).withOpacity(0.1);
+      fg = const Color(0xFF00C897).withOpacity(0.5);
+    } else if (label.contains('WEAK SELL')) {
+      bg = const Color(0xFFFF5252).withOpacity(0.1);
+      fg = const Color(0xFFFF5252).withOpacity(0.5);
     } else {
       bg = Colors.white.withOpacity(0.08);
       fg = Colors.white38;

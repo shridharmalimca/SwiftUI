@@ -1107,6 +1107,85 @@ def _strong_signal(c: dict, prev: dict = None, lv = None) -> tuple:
             return score, "WEAK — %d" % score
 
 
+def _context_adjust_signal(c: dict) -> None:
+    """Adjust strong_signal/strong_score based on trend_context (in-place).
+
+    Rules:
+      PULLBACK + signal opposes trend → score × 0.6
+      TREND + signal aligns           → score × 1.1 (cap 100)
+      WEAKENING                       → score × 0.85
+      REVERSAL / NEUTRAL              → no change
+    """
+    ctx = c.get("trend_context", "")
+    sig = c.get("strong_signal", "")
+    score = c.get("strong_score", 0)
+
+    if not ctx or "NEUTRAL" in ctx:
+        return
+
+    is_buy_sig = "BUY" in sig and "SELL" not in sig
+    is_sell_sig = "SELL" in sig
+    is_bear_ctx = "BEAR" in ctx
+    is_bull_ctx = "BULL" in ctx
+    is_pullback = "PULLBACK" in ctx
+    is_trend = "TREND" in ctx and not is_pullback
+    is_weakening = "WEAKENING" in ctx
+    is_reversal = "REVERSAL" in ctx
+
+    multiplier = 1.0
+
+    if is_pullback:
+        # Signal opposes the trend → penalise heavily
+        if is_bear_ctx and is_buy_sig:
+            multiplier = 0.6
+        elif is_bull_ctx and is_sell_sig:
+            multiplier = 0.6
+        # Signal aligns with trend during pullback → mild boost
+        elif is_bear_ctx and is_sell_sig:
+            multiplier = 1.05
+        elif is_bull_ctx and is_buy_sig:
+            multiplier = 1.05
+    elif is_trend:
+        # Signal aligns with trend → confidence boost
+        if is_bear_ctx and is_sell_sig:
+            multiplier = 1.1
+        elif is_bull_ctx and is_buy_sig:
+            multiplier = 1.1
+        # Signal opposes strong trend → penalise
+        elif is_bear_ctx and is_buy_sig:
+            multiplier = 0.7
+        elif is_bull_ctx and is_sell_sig:
+            multiplier = 0.7
+    elif is_weakening:
+        multiplier = 0.85
+    elif is_reversal:
+        return  # genuine flip — keep as-is
+
+    if multiplier == 1.0:
+        return
+
+    new_score = max(0, min(100, round(score * multiplier)))
+    c["strong_score"] = new_score
+
+    # Re-label based on new score
+    if is_buy_sig:
+        if new_score >= 80:
+            c["strong_signal"] = "STRONG BUY %d" % new_score
+        elif new_score >= 60:
+            c["strong_signal"] = "BUY %d" % new_score
+        else:
+            c["strong_signal"] = "WEAK BUY %d" % new_score
+    elif is_sell_sig:
+        if new_score >= 80:
+            c["strong_signal"] = "STRONG SELL %d" % new_score
+        elif new_score >= 60:
+            c["strong_signal"] = "SELL %d" % new_score
+        else:
+            c["strong_signal"] = "WEAK SELL %d" % new_score
+    else:
+        c["strong_signal"] = "WEAK — %d" % new_score
+
+
 def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels,
                    prev_candles: list = None, avg_vol: float = 0) -> dict:
     close = c.get("close", 0)
@@ -1278,6 +1357,10 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
         # Trend context classification (needs strong_signal from all candles)
         for i, c in enumerate(candles):
             c["trend_context"] = _trend_context(candles, i)
+
+        # Context-adjust the final signal (uses trend_context to modify score)
+        for c in candles:
+            _context_adjust_signal(c)
 
         return {"symbol": sym, "interval": interval, "date": date_str, "candles": candles, "levels": lv.as_dict()}
     except Exception as e:
@@ -1907,6 +1990,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     # Trend context (uses full closed_candles list)
                     idx = len(state["closed_candles"]) - 1
                     enriched["trend_context"] = _trend_context(state["closed_candles"], idx)
+                    _context_adjust_signal(enriched)
                     candle_event = {"type": "candle_close", "candle": enriched}
                     asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(candle_event)), loop)
 

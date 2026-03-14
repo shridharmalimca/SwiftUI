@@ -356,6 +356,59 @@ def _vol_signal(vol: int, avg_vol: float, is_bullish: bool) -> str:
         return "▽ LOW %.1fx" % ratio
 
 
+def _price_flow(c: dict, prev_candles: list) -> str:
+    """Detect continuation / pullback / reversal from candle high/low structure."""
+    if not prev_candles:
+        return "—"
+    p1 = prev_candles[-1]
+    cur_h, cur_l, cur_c = c.get("high", 0), c.get("low", 0), c.get("close", 0)
+    p1_h, p1_l, p1_c, p1_o = p1.get("high", 0), p1.get("low", 0), p1.get("close", 0), p1.get("open", 0)
+    p1_body = abs(p1_c - p1_o)
+    cur_o = c.get("open", 0)
+    cur_body = abs(cur_c - cur_o)
+
+    # Engulfing reversal (current body fully covers prev body in opposite direction)
+    if cur_body > p1_body * 1.0 and p1_body > 0:
+        p1_bull = p1_c > p1_o
+        cur_bull = cur_c > cur_o
+        if p1_bull and not cur_bull and cur_o >= p1_c and cur_c <= p1_o:
+            return "⮔ REV ↓"
+        if not p1_bull and cur_bull and cur_c >= p1_o and cur_o <= p1_c:
+            return "⮔ REV ↑"
+
+    # HH/HL or LH/LL continuation
+    hh_hl = cur_h > p1_h and cur_l > p1_l  # bullish continuation
+    lh_ll = cur_h < p1_h and cur_l < p1_l  # bearish continuation
+
+    if hh_hl:
+        return "→ CONT ↑"
+    if lh_ll:
+        return "→ CONT ↓"
+
+    # Pullback detection: one side holds, other retraces
+    if len(prev_candles) >= 2:
+        p2 = prev_candles[-2]
+        p2_h, p2_l = p2.get("high", 0), p2.get("low", 0)
+        prev_range = p1_h - p1_l
+        if prev_range > 0:
+            # Bullish pullback: was in uptrend (p1 HH), now retracing but holding above p2 low
+            if p1_h > p2_h and cur_h < p1_h and cur_l > p2_l:
+                retrace = (p1_h - cur_l) / prev_range * 100
+                depth = "shallow" if retrace < 50 else "deep"
+                return "⟲ PULL ↓ %d%% %s" % (min(round(retrace), 100), depth)
+            # Bearish pullback: was in downtrend (p1 LL), now retracing but holding below p2 high
+            if p1_l < p2_l and cur_l > p1_l and cur_h < p2_h:
+                retrace = (cur_h - p1_l) / prev_range * 100
+                depth = "shallow" if retrace < 50 else "deep"
+                return "⟲ PULL ↑ %d%% %s" % (min(round(retrace), 100), depth)
+
+    # Inside bar (current range within prev range)
+    if cur_h <= p1_h and cur_l >= p1_l:
+        return "◇ INSIDE"
+
+    return "—"
+
+
 def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels,
                    prev_candles: list = None, avg_vol: float = 0) -> dict:
     close = c.get("close", 0)
@@ -398,13 +451,8 @@ def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels,
     if wick:
         reason += " | " + wick
 
-    # Higher-high / lower-low continuation check
-    if prev_candles and len(prev_candles) >= 1:
-        prev = prev_candles[-1]
-        if c.get("low", 0) > prev.get("low", 0) and c.get("high", 0) > prev.get("high", 0):
-            reason += " | ↑ higher-high & higher-low"
-        elif c.get("high", 0) < prev.get("high", 0) and c.get("low", 0) < prev.get("low", 0):
-            reason += " | ↓ lower-high & lower-low"
+    # Price flow: continuation / pullback / reversal
+    flow = _price_flow(c, prev_candles)
 
     # Volume analysis
     vol_sig = _vol_signal(vol, avg_vol, is_bullish)
@@ -423,7 +471,8 @@ def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels,
     trend = "—"
     return {**c, "zone": zone, "signal": sig, "strategy": strat,
             "reason": reason, "trend": trend, "vol_signal": vol_sig,
-            "buy_pressure": buy_pressure, "sell_pressure": sell_pressure}
+            "buy_pressure": buy_pressure, "sell_pressure": sell_pressure,
+            "flow": flow}
 
 
 @app.get("/candles/{symbol}")

@@ -263,7 +263,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  const cols = ['Time', 'Close', 'Buy%', 'Sell%', 'Vol', 'Trend', 'Zone', 'Signal', 'Strategy', 'Reason'];
+  const cols = ['Time', 'Close', 'Buy%', 'Sell%', 'Vol', 'Flow', 'Trend', 'Zone', 'Signal', 'Strategy', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -435,11 +435,12 @@ class _StrategyViewState extends State<StrategyView> {
             _cell(cells[2], 52,  header: header),    // Buy%
             _cell(cells[3], 52,  header: header),    // Sell%
             _cell(cells[4], 100, header: header),    // Vol
-            _cell(cells[5], 52,  header: header),    // Trend
-            _cell(cells[6], 100, header: header),    // Zone
-            _cell(cells[7], 60,  header: header),    // Signal
-            _cell(cells[8], 88,  header: header),    // Strategy
-            Expanded(child: Text(cells[9],
+            _cell(cells[5], 120, header: header),    // Flow
+            _cell(cells[6], 52,  header: header),    // Trend
+            _cell(cells[7], 100, header: header),    // Zone
+            _cell(cells[8], 60,  header: header),    // Signal
+            _cell(cells[9], 88,  header: header),    // Strategy
+            Expanded(child: Text(cells[10],
                 style: TextStyle(
                     color: header ? Colors.white70 : Colors.white54,
                     fontSize: header ? 11 : 12,
@@ -473,6 +474,15 @@ class _StrategyViewState extends State<StrategyView> {
         : c.sellPressure >= 40
             ? Colors.white54
             : const Color(0xFF00C897);
+    final flowColor = c.flow.contains('CONT ↑') || c.flow.contains('REV ↑')
+        ? const Color(0xFF00C897)
+        : c.flow.contains('CONT ↓') || c.flow.contains('REV ↓')
+            ? const Color(0xFFFF5252)
+            : c.flow.contains('PULL')
+                ? Colors.orange
+                : c.flow.contains('INSIDE')
+                    ? const Color(0xFF387ADF)
+                    : Colors.white38;
     return Container(
       decoration: BoxDecoration(
         color: highlight ? const Color(0xFF16213E) : Colors.transparent,
@@ -486,6 +496,7 @@ class _StrategyViewState extends State<StrategyView> {
           _cell('${c.buyPressure}%',           52, color: buyColor, bold: c.buyPressure >= 60),
           _cell('${c.sellPressure}%',          52, color: sellColor, bold: c.sellPressure >= 60),
           _cell(c.volSignal,                   100, color: volColor),
+          _cell(c.flow,                        120, color: flowColor, bold: !c.flow.contains('—')),
           SizedBox(width: 52, child: Text(trendIcon,
               style: TextStyle(color: trendColor, fontSize: 13))),
           SizedBox(width: 100, child: _zoneBadge(c.zone, small: true)),

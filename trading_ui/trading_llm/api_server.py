@@ -313,159 +313,43 @@ def get_levels(symbol: str, exchange: str = "NFO"):
 
 # ── Candles + Signals ─────────────────────────────────────────────────────────
 
-def _classify_zone(c: dict, lv: camarilla.CamarillaLevels):
-    """Classify candle zone and base signal (direction-aware)."""
+def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels) -> dict:
     close = c.get("close", 0)
     opn   = c.get("open", 0)
     zone  = camarilla.signal_from_price(lv, close)
     is_bearish = close < opn
+    is_bullish = close > opn
+    # Did the candle break through the level? (open on one side, close on the other)
     broke_below_s3 = opn >= lv.s3 and close < lv.s3
     broke_above_h3 = opn <= lv.h3 and close > lv.h3
 
     signal_map = {
         "ABOVE_H7": ("BUY",  "BREAKOUT", "Close above H7 — extreme breakout"),
-        "H6_H7":    ("BUY",  "BREAKOUT", "Close H6→H7 — extended breakout"),
-        "H5_H6":    ("BUY",  "BREAKOUT", "Close H5→H6 — extended breakout"),
+        "H6_H7":    ("BUY",  "BREAKOUT", "Close H6->H7 — extended breakout"),
+        "H5_H6":    ("BUY",  "BREAKOUT", "Close H5->H6 — extended breakout"),
         "H4_H5":    ("BUY",  "BREAKOUT", "Close above H4 (%.2f) — breakout confirmed" % lv.h4),
-        "CENTRAL":  ("HOLD", "NEUTRAL",  "Inside CENTRAL zone (S3=%.2f–H3=%.2f)" % (lv.s3, lv.h3)),
+        "CENTRAL":  ("HOLD", "NEUTRAL",  "Inside CENTRAL zone (S3=%.2f to H3=%.2f)" % (lv.s3, lv.h3)),
         "S5_S4":    ("SELL", "BREAKOUT", "Close below S4 (%.2f) — breakdown confirmed" % lv.s4),
-        "S6_S5":    ("SELL", "BREAKOUT", "Close S5→S6 — extended breakdown"),
-        "S7_S6":    ("SELL", "BREAKOUT", "Close S6→S7 — extended breakdown"),
+        "S6_S5":    ("SELL", "BREAKOUT", "Close S5->S6 — extended breakdown"),
+        "S7_S6":    ("SELL", "BREAKOUT", "Close S6->S7 — extended breakdown"),
         "BELOW_S7": ("SELL", "BREAKOUT", "Close below S7 — extreme breakdown"),
     }
 
     if zone == "H3_H4":
-        if broke_above_h3 or not is_bearish:
-            sig, strat, reason = ("BUY", "BREAKOUT", "Close above H3 (%.2f) — breakout" % lv.h3)
+        if broke_above_h3 or is_bullish:
+            sig, strat, reason = ("BUY", "BREAKOUT", "Close above H3 (%.2f) — breakout through resistance" % lv.h3)
         else:
-            sig, strat, reason = ("SELL", "REVERSAL", "Close near H3 (%.2f) — reversal" % lv.h3)
+            sig, strat, reason = ("SELL", "REVERSAL", "Close near H3 (%.2f) — resistance reversal" % lv.h3)
     elif zone == "S4_S3":
         if broke_below_s3 or is_bearish:
-            sig, strat, reason = ("SELL", "BREAKOUT", "Close below S3 (%.2f) — breakdown" % lv.s3)
+            sig, strat, reason = ("SELL", "BREAKOUT", "Close below S3 (%.2f) — breakdown through support" % lv.s3)
         else:
-            sig, strat, reason = ("BUY", "REVERSAL", "Close near S3 (%.2f) — support bounce" % lv.s3)
+            sig, strat, reason = ("BUY", "REVERSAL", "Close near S3 (%.2f) — support reversal" % lv.s3)
     else:
         sig, strat, reason = signal_map.get(zone, ("HOLD", "NEUTRAL", ""))
 
-    return zone, sig, strat, reason
-
-
-def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels,
-                   prev_candles: list = None, vwap_val: float = 0,
-                   avg_vol: float = 0) -> dict:
-    """Enrich candle with VWAP, trend, and volume confirmation filters."""
-    close = c.get("close", 0)
-    vol   = c.get("volume", 0)
-
-    zone, sig, strat, base_reason = _classify_zone(c, lv)
-
-    # ── Trend from last 2 candles + current ──
     trend = "—"
-    if prev_candles and len(prev_candles) >= 2:
-        cl = [prev_candles[-2]["close"], prev_candles[-1]["close"], close]
-        if cl[2] > cl[1] > cl[0]:
-            trend = "UP"
-        elif cl[2] < cl[1] < cl[0]:
-            trend = "DOWN"
-        else:
-            trend = "FLAT"
-
-    # ── Confidence scoring (only for actionable signals) ──
-    confidence = 0
-    filters = []
-
-    if sig in ("BUY", "SELL"):
-        confidence = 50  # base
-
-        # 1. Distance-aware VWAP filter
-        #    Near VWAP (<0.3%): neutral, moderate (0.3-1%): best directional,
-        #    Far (>1%): overextended — mean reversion likely
-        if vwap_val > 0:
-            vwap_dist_pct = abs(close - vwap_val) / vwap_val * 100
-            above_vwap = close > vwap_val
-            aligned = (sig == "BUY" and above_vwap) or (sig == "SELL" and not above_vwap)
-            tag = "above" if above_vwap else "below"
-
-            if vwap_dist_pct < 0.3:
-                # Too close to VWAP — no meaningful bias
-                confidence += 0
-                filters.append(f"~ near VWAP ({vwap_val:.0f}, {vwap_dist_pct:.1f}%)")
-            elif vwap_dist_pct <= 1.0:
-                # Sweet spot — moderate distance
-                if aligned:
-                    confidence += 15
-                    filters.append(f"✓ {tag} VWAP ({vwap_val:.0f}, {vwap_dist_pct:.1f}%)")
-                else:
-                    confidence -= 15
-                    filters.append(f"✗ {tag} VWAP ({vwap_val:.0f}, {vwap_dist_pct:.1f}%)")
-            else:
-                # Overextended — mean reversion risk
-                if aligned:
-                    # BUY far above VWAP or SELL far below → risky, reduce boost
-                    confidence -= 5
-                    filters.append(f"⚠ stretched {tag} VWAP ({vwap_val:.0f}, {vwap_dist_pct:.1f}%)")
-                else:
-                    # BUY far below VWAP or SELL far above → reversal setup, less penalty
-                    confidence -= 5
-                    filters.append(f"⚠ {tag} VWAP ({vwap_val:.0f}, {vwap_dist_pct:.1f}%) snap-back risk")
-
-        # 2. Trend alignment (+15 / -10)
-        if trend == "UP" and sig == "BUY":
-            confidence += 15
-            filters.append("✓ trend UP")
-        elif trend == "DOWN" and sig == "SELL":
-            confidence += 15
-            filters.append("✓ trend DOWN")
-        elif trend in ("UP", "DOWN"):
-            confidence -= 10
-            filters.append(f"✗ trend {trend}")
-
-        # 3. Volume confirmation (+10 / -10)
-        if avg_vol > 0 and vol > 0:
-            vol_ratio = vol / avg_vol
-            if vol_ratio >= 1.5:
-                confidence += 10
-                filters.append(f"✓ vol {vol_ratio:.1f}x")
-            elif vol_ratio >= 0.8:
-                confidence += 5
-                filters.append(f"~ vol ok")
-            elif vol_ratio < 0.5:
-                confidence -= 10
-                filters.append(f"✗ low vol {vol_ratio:.1f}x")
-
-        confidence = max(0, min(100, confidence))
-
-        # Demote weak signals
-        if confidence < 35:
-            sig = "HOLD"
-            strat = "WEAK"
-
-    # Build full reason
-    reason = base_reason
-    if filters:
-        reason += " | " + ", ".join(filters)
-    if confidence > 0:
-        reason += f" [{confidence}%]"
-
-    return {**c, "zone": zone, "signal": sig, "strategy": strat,
-            "reason": reason, "trend": trend, "confidence": confidence,
-            "vwap": round(vwap_val, 2)}
-
-
-def _enrich_candles_batch(candles_raw: list, lv: camarilla.CamarillaLevels) -> list:
-    """Batch-enrich all candles with VWAP, trend, and volume context."""
-    import indicators
-    vwap_values = indicators.vwap(candles_raw) if candles_raw else []
-    total_vol = sum(c.get("volume", 0) for c in candles_raw)
-    avg_vol = total_vol / len(candles_raw) if candles_raw else 0
-
-    enriched = []
-    for i, c in enumerate(candles_raw):
-        prev = candles_raw[:i] if i > 0 else []
-        vwap_val = vwap_values[i] if i < len(vwap_values) else 0
-        enriched.append(_enrich_candle(c, lv, prev_candles=prev,
-                                       vwap_val=vwap_val, avg_vol=avg_vol))
-    return enriched
+    return {**c, "zone": zone, "signal": sig, "strategy": strat, "reason": reason, "trend": trend}
 
 
 @app.get("/candles/{symbol}")
@@ -504,18 +388,28 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
         lv = camarilla.calculate(prev["high"], prev["low"], prev["close"])
         raw     = kite.historical_data(tok, date_str, date_str, "%dminute" % interval)
 
-        candles_raw = []
+        candles = []
         for c in raw:
-            candles_raw.append({
+            candle = {
                 "time":   c["date"].strftime("%Y-%m-%d %H:%M") if hasattr(c["date"], "strftime") else str(c["date"])[:16],
                 "open":   c["open"],
                 "high":   c["high"],
                 "low":    c["low"],
                 "close":  c["close"],
                 "volume": c["volume"],
-            })
+            }
+            candles.append(_enrich_candle(candle, lv))
 
-        candles = _enrich_candles_batch(candles_raw, lv)
+        # Add trend field using last 3 closes
+        for i, c in enumerate(candles):
+            if i >= 2:
+                cl = [candles[j]["close"] for j in range(i-2, i+1)]
+                if cl[2] > cl[1] > cl[0]:
+                    c["trend"] = "UP"
+                elif cl[2] < cl[1] < cl[0]:
+                    c["trend"] = "DOWN"
+                else:
+                    c["trend"] = "FLAT"
 
         return {"symbol": sym, "interval": interval, "date": date_str, "candles": candles, "levels": lv.as_dict()}
     except Exception as e:
@@ -1027,8 +921,8 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             "prev_day": prev,
         }))
 
-        # Candle builder state + rolling context for robust signals
-        state = {"current": None, "closed_candles": [], "cum_vol": 0}
+        # Candle builder state
+        state = {"current": None}
 
         def bucket(ts, mins):
             total = ts.hour * 60 + ts.minute
@@ -1076,19 +970,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                 if closed:
                     c_time = closed["time"].strftime("%H:%M") if hasattr(closed["time"], "strftime") else str(closed["time"])
                     candle = {**closed, "time": c_time}
-                    # Rolling context for robust signals
-                    prev_list = state["closed_candles"]
-                    n_closed = len(prev_list)
-                    state["cum_vol"] += candle.get("volume", 0)
-                    avg_vol = state["cum_vol"] / (n_closed + 1) if n_closed >= 0 else 0
-                    import indicators as _ind
-                    all_candles = prev_list + [candle]
-                    vwap_vals = _ind.vwap(all_candles)
-                    vwap_now = vwap_vals[-1] if vwap_vals else 0
-                    enriched = _enrich_candle(candle, lv,
-                                              prev_candles=prev_list[-3:],
-                                              vwap_val=vwap_now, avg_vol=avg_vol)
-                    state["closed_candles"].append(candle)
+                    enriched = _enrich_candle(candle, lv)
                     candle_event = {"type": "candle_close", "candle": enriched}
                     asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(candle_event)), loop)
 

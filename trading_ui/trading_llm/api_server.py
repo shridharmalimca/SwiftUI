@@ -409,9 +409,21 @@ def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels,
     # Volume analysis
     vol_sig = _vol_signal(vol, avg_vol, is_bullish)
 
+    # Buy/Sell pressure (Volume Price Analysis)
+    high = c.get("high", 0)
+    low  = c.get("low", 0)
+    candle_range = high - low
+    if candle_range > 0:
+        buy_pressure  = round((close - low) / candle_range * 100)
+        sell_pressure = round((high - close) / candle_range * 100)
+    else:
+        buy_pressure = 50
+        sell_pressure = 50
+
     trend = "—"
     return {**c, "zone": zone, "signal": sig, "strategy": strat,
-            "reason": reason, "trend": trend, "vol_signal": vol_sig}
+            "reason": reason, "trend": trend, "vol_signal": vol_sig,
+            "buy_pressure": buy_pressure, "sell_pressure": sell_pressure}
 
 
 @app.get("/candles/{symbol}")

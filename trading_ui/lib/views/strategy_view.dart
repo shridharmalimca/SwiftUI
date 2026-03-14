@@ -189,12 +189,16 @@ class _StrategyViewState extends State<StrategyView> {
     final bullColor = const Color(0xFF00C897);
     final bearColor = const Color(0xFFFF5252);
     final neutColor = Colors.white54;
+    final vwapColor = const Color(0xFF387ADF);
 
     Color levelColor(String k) {
       if (k.startsWith('H')) return bullColor;
       if (k.startsWith('S')) return bearColor;
       return neutColor;
     }
+
+    // Get latest VWAP from last candle
+    final lastVwap = vm.candles.isNotEmpty ? vm.candles.last.vwap : 0.0;
 
     return Container(
       color: const Color(0xFF16213E),
@@ -211,6 +215,12 @@ class _StrategyViewState extends State<StrategyView> {
                 const SizedBox(width: 8),
                 Text('Exp: ${lv.expiry}',
                     style: const TextStyle(color: Colors.white38, fontSize: 11)),
+              ],
+              if (lastVwap > 0) ...[
+                const Spacer(),
+                Text('VWAP: ', style: TextStyle(color: vwapColor, fontSize: 11, fontWeight: FontWeight.bold)),
+                Text(lastVwap.toStringAsFixed(2),
+                    style: TextStyle(color: vwapColor, fontSize: 13, fontWeight: FontWeight.bold)),
               ],
             ],
           ),
@@ -263,7 +273,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  const cols = ['Time', 'O', 'H', 'L', 'C', 'Trend', 'Zone', 'Signal', 'Strategy', 'Reason'];
+  const cols = ['Time', 'O', 'H', 'L', 'C', 'Vol', 'Trend', 'Zone', 'Signal', 'Conf', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -349,6 +359,10 @@ class _StrategyViewState extends State<StrategyView> {
 
   Widget _buildCandleDetail(CandleModel c) {
     final vm = context.read<StrategyViewModel>();
+    final confColor = c.confidence >= 70 ? const Color(0xFF00C897)
+        : c.confidence >= 50 ? Colors.orange
+        : c.confidence > 0 ? const Color(0xFFFF5252)
+        : Colors.white38;
     return Container(
       color: const Color(0xFF0F0F23),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
@@ -366,6 +380,18 @@ class _StrategyViewState extends State<StrategyView> {
             const SizedBox(width: 16),
             const Text('Strategy: ', style: TextStyle(color: Colors.white38, fontSize: 11)),
             Text(c.strategy, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+            if (c.confidence > 0) ...[
+              const SizedBox(width: 16),
+              const Text('Confidence: ', style: TextStyle(color: Colors.white38, fontSize: 11)),
+              Text('${c.confidence}%',
+                  style: TextStyle(color: confColor, fontSize: 12, fontWeight: FontWeight.bold)),
+            ],
+            if (c.vwap > 0) ...[
+              const SizedBox(width: 16),
+              const Text('VWAP: ', style: TextStyle(color: Colors.white38, fontSize: 11)),
+              Text(c.vwap.toStringAsFixed(2),
+                  style: const TextStyle(color: Color(0xFF387ADF), fontSize: 12)),
+            ],
           ]),
           const SizedBox(height: 8),
           const Text('📋 Signal Condition',
@@ -430,16 +456,17 @@ class _StrategyViewState extends State<StrategyView> {
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         child: Row(
           children: [
-            _cell(cells[0], 130,  header: header),   // Time (date+time)
-            _cell(cells[1], 72,  header: header),   // O
-            _cell(cells[2], 72,  header: header),   // H
-            _cell(cells[3], 72,  header: header),   // L
-            _cell(cells[4], 72,  header: header),   // C
-            _cell(cells[5], 52,  header: header),   // Trend
-            _cell(cells[6], 100, header: header),   // Zone
-            _cell(cells[7], 60,  header: header),   // Signal
-            _cell(cells[8], 88,  header: header),   // Strategy
-            Expanded(child: Text(cells[9],
+            _cell(cells[0], 130,  header: header),   // Time
+            _cell(cells[1], 72,  header: header),    // O
+            _cell(cells[2], 72,  header: header),    // H
+            _cell(cells[3], 72,  header: header),    // L
+            _cell(cells[4], 72,  header: header),    // C
+            _cell(cells[5], 62,  header: header),    // Vol
+            _cell(cells[6], 52,  header: header),    // Trend
+            _cell(cells[7], 100, header: header),    // Zone
+            _cell(cells[8], 60,  header: header),    // Signal
+            _cell(cells[9], 48,  header: header),    // Conf
+            Expanded(child: Text(cells[10],
                 style: TextStyle(
                     color: header ? Colors.white70 : Colors.white54,
                     fontSize: header ? 11 : 12,
@@ -456,6 +483,15 @@ class _StrategyViewState extends State<StrategyView> {
         : c.trend == 'DOWN'
             ? const Color(0xFFFF5252)
             : Colors.white38;
+    final confColor = c.confidence >= 70 ? const Color(0xFF00C897)
+        : c.confidence >= 50 ? Colors.orange
+        : c.confidence > 0 ? const Color(0xFFFF5252)
+        : Colors.white24;
+    final volStr = c.volume >= 1000000
+        ? '${(c.volume / 1000000).toStringAsFixed(1)}M'
+        : c.volume >= 1000
+            ? '${(c.volume / 1000).toStringAsFixed(0)}K'
+            : c.volume.toString();
     return Container(
       decoration: BoxDecoration(
         color: highlight ? const Color(0xFF16213E) : Colors.transparent,
@@ -469,12 +505,15 @@ class _StrategyViewState extends State<StrategyView> {
           _cell(c.high.toStringAsFixed(2),     72, color: const Color(0xFF00C897)),
           _cell(c.low.toStringAsFixed(2),      72, color: const Color(0xFFFF5252)),
           _cell(c.close.toStringAsFixed(2),    72, bold: true),
+          _cell(volStr,                        62, color: Colors.white38),
           SizedBox(width: 52, child: Text(trendIcon,
               style: TextStyle(color: trendColor, fontSize: 13))),
           SizedBox(width: 100, child: _zoneBadge(c.zone, small: true)),
           SizedBox(width: 60, child: Text(c.signal,
               style: TextStyle(color: sigColor, fontSize: 12, fontWeight: FontWeight.bold))),
-          _cell(c.strategy, 88, color: sigColor.withOpacity(0.8)),
+          SizedBox(width: 48, child: Text(
+              c.confidence > 0 ? '${c.confidence}%' : '',
+              style: TextStyle(color: confColor, fontSize: 11, fontWeight: FontWeight.bold))),
           Expanded(child: Text(c.reason,
               style: const TextStyle(color: Colors.white54, fontSize: 11),
               overflow: TextOverflow.ellipsis)),

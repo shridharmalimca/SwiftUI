@@ -11,6 +11,8 @@ class CandleModel {
   final String reason;
   final String trend;
   final int? signalId;
+  final int confidence;
+  final double vwap;
 
   const CandleModel({
     required this.time,
@@ -25,21 +27,25 @@ class CandleModel {
     this.reason = '',
     this.trend = '—',
     this.signalId,
+    this.confidence = 0,
+    this.vwap = 0,
   });
 
   factory CandleModel.fromJson(Map<String, dynamic> j) => CandleModel(
-        time:     j['time'] ?? '',
-        open:     (j['open'] ?? 0).toDouble(),
-        high:     (j['high'] ?? 0).toDouble(),
-        low:      (j['low'] ?? 0).toDouble(),
-        close:    (j['close'] ?? 0).toDouble(),
-        volume:   (j['volume'] ?? 0).toInt(),
-        zone:     j['zone'] ?? '',
-        signal:   j['signal'] ?? '',
-        strategy: j['strategy'] ?? '',
-        reason:   j['reason'] ?? '',
-        trend:    j['trend'] ?? '—',
-        signalId: j['signal_id'],
+        time:       j['time'] ?? '',
+        open:       (j['open'] ?? 0).toDouble(),
+        high:       (j['high'] ?? 0).toDouble(),
+        low:        (j['low'] ?? 0).toDouble(),
+        close:      (j['close'] ?? 0).toDouble(),
+        volume:     (j['volume'] ?? 0).toInt(),
+        zone:       j['zone'] ?? '',
+        signal:     j['signal'] ?? '',
+        strategy:   j['strategy'] ?? '',
+        reason:     j['reason'] ?? '',
+        trend:      j['trend'] ?? '—',
+        signalId:   j['signal_id'],
+        confidence: (j['confidence'] ?? 0).toInt(),
+        vwap:       (j['vwap'] ?? 0).toDouble(),
       );
 }
 

@@ -287,7 +287,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  const cols = ['Time', 'Close', 'Buy%', 'Sell%', 'Vol', 'Flow', 'OI Activity', 'Trend', 'Zone', 'Signal', 'Final', 'Reason'];
+  const cols = ['Time', 'Close', 'Buy%', 'Sell%', 'Vol', 'Flow', 'OI Activity', 'Trend', 'Zone', 'Signal', 'Final', 'Context', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -534,6 +534,7 @@ class _StrategyViewState extends State<StrategyView> {
           SizedBox(width: 60, child: Text(c.signal,
               style: TextStyle(color: sigColor, fontSize: 12, fontWeight: FontWeight.bold))),
           _strongSignalBadge(c.strongSignal, c.strongScore, 110),
+          _trendContextBadge(c.trendContext, 130),
           Expanded(child: Text(c.reason,
               style: const TextStyle(color: Colors.white54, fontSize: 11),
               overflow: TextOverflow.ellipsis)),
@@ -578,6 +579,46 @@ class _StrategyViewState extends State<StrategyView> {
         child: Text(label,
             style: TextStyle(color: fg, fontSize: 10,
                 fontWeight: label.contains('STRONG') ? FontWeight.bold : FontWeight.w500),
+            overflow: TextOverflow.ellipsis),
+      ),
+    );
+  }
+
+  Widget _trendContextBadge(String ctx, double width) {
+    Color bg, fg;
+    if (ctx.contains('BEAR TREND')) {
+      bg = const Color(0xFFFF5252);
+      fg = Colors.white;
+    } else if (ctx.contains('BEAR PULLBACK')) {
+      bg = const Color(0xFFFF5252).withOpacity(0.15);
+      fg = Colors.orange;
+    } else if (ctx.contains('BULL TREND')) {
+      bg = const Color(0xFF00C897);
+      fg = Colors.white;
+    } else if (ctx.contains('BULL PULLBACK')) {
+      bg = const Color(0xFF00C897).withOpacity(0.15);
+      fg = Colors.orange;
+    } else if (ctx.contains('WEAKENING')) {
+      bg = Colors.orange.withOpacity(0.2);
+      fg = Colors.orange;
+    } else if (ctx.contains('REVERSAL')) {
+      bg = const Color(0xFF387ADF).withOpacity(0.2);
+      fg = const Color(0xFF387ADF);
+    } else {
+      bg = Colors.white.withOpacity(0.05);
+      fg = Colors.white38;
+    }
+    return SizedBox(
+      width: width,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+        decoration: BoxDecoration(
+          color: bg.withOpacity(ctx.contains('TREND') && !ctx.contains('PULLBACK') ? 0.85 : 0.15),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Text(ctx,
+            style: TextStyle(color: fg, fontSize: 10,
+                fontWeight: ctx.contains('TREND') ? FontWeight.bold : FontWeight.w500),
             overflow: TextOverflow.ellipsis),
       ),
     );

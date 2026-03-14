@@ -162,6 +162,8 @@ class _SignalsViewState extends State<SignalsView> {
             _filterChip(vm, 'CONSOLIDATION', 'Consol'),
             const SizedBox(width: 4),
             _filterChip(vm, 'PULLBACK', 'Pullback'),
+            const SizedBox(width: 4),
+            _filterChip(vm, 'TOUCH_REVERSAL', 'Touch Rev'),
             const Spacer(),
             // Confirmed only toggle
             InkWell(
@@ -444,7 +446,7 @@ class _SignalsViewState extends State<SignalsView> {
 
   Widget _typeDropdown(SignalsViewModel vm, PriceActionLabel l) {
     const types = ['BREAKOUT', 'BREAKDOWN', 'RETEST', 'FALSE_BREAKOUT',
-        'FALSE_BREAKDOWN', 'SR_FLIP', 'CONSOLIDATION', 'PULLBACK'];
+        'FALSE_BREAKDOWN', 'SR_FLIP', 'CONSOLIDATION', 'PULLBACK', 'TOUCH_REVERSAL'];
     return Container(
       height: 30,
       padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -533,6 +535,7 @@ class _SignalsViewState extends State<SignalsView> {
       case 'SR_FLIP': return Colors.purple;
       case 'CONSOLIDATION': return Colors.blueGrey;
       case 'PULLBACK': return Colors.amber;
+      case 'TOUCH_REVERSAL': return const Color(0xFFE040FB);
       default: return Colors.white38;
     }
   }

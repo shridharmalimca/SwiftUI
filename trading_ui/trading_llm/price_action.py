@@ -8,6 +8,7 @@ Analyses intraday candles against Camarilla pivot levels to detect:
   - SR_FLIP (resistance becomes support, or support becomes resistance)
   - CONSOLIDATION (price ranges near a level for several candles)
   - PULLBACK (retracement in trend before continuation)
+  - TOUCH_REVERSAL (price wicks into a level but closes away — reversal signal)
 
 Each detected pattern is returned as a structured label with:
   type, level_name, level_price, candle_index, confidence, description
@@ -24,7 +25,7 @@ import indicators
 @dataclass
 class PriceActionLabel:
     type: str               # BREAKOUT, BREAKDOWN, RETEST, FALSE_BREAKOUT, FALSE_BREAKDOWN,
-                            # SR_FLIP, CONSOLIDATION, PULLBACK
+                            # SR_FLIP, CONSOLIDATION, PULLBACK, TOUCH_REVERSAL
     level_name: str         # e.g. "S4", "H3", "VWAP"
     level_price: float      # the actual price of the level
     candle_index: int       # index in the candles list where pattern was detected
@@ -366,6 +367,115 @@ def detect_pullbacks(candles: List[dict], atr_val: float,
     return labels
 
 
+def detect_touch_reversals(candles: List[dict], levels: dict,
+                           atr_val: float) -> List[PriceActionLabel]:
+    """
+    Detect candles where price WICKS INTO a Camarilla level but CLOSES AWAY.
+
+    Resistance touch-reverse: candle high reaches/exceeds H-level, but close is below it.
+    Support touch-reverse: candle low reaches/dips below S-level, but close is above it.
+
+    Stronger signal when:
+      - Wick is long relative to body (rejection wick)
+      - Close is far from the touched level
+      - Next candle confirms the reversal direction
+    """
+    labels = []
+    level_map = _get_level_map(levels)
+    touch_buffer = atr_val * 0.05  # tight touch zone
+
+    for lname, lprice in level_map:
+        is_resistance = lname.startswith("H") or lname == "TC"
+        is_support = lname.startswith("S") or lname == "BC"
+
+        for i, c in enumerate(candles):
+            high = c["high"]
+            low = c["low"]
+            open_ = c["open"]
+            close = c["close"]
+            body = abs(close - open_)
+            candle_range = high - low
+            if candle_range == 0:
+                continue
+
+            # --- Resistance touch & reverse DOWN ---
+            if is_resistance and high >= lprice - touch_buffer and close < lprice:
+                upper_wick = high - max(open_, close)
+                # Wick must be meaningful (at least 30% of candle range)
+                if upper_wick < candle_range * 0.25:
+                    continue
+                # Rejection strength: how far close is below the level
+                rejection = lprice - close
+                wick_ratio = upper_wick / candle_range
+
+                # Check next candle for confirmation
+                confirmed = False
+                if i + 1 < len(candles):
+                    nc = candles[i + 1]
+                    if nc["close"] < close:
+                        confirmed = True
+
+                conf = 0.45 + wick_ratio * 0.25 + (rejection / atr_val) * 0.15
+                if confirmed:
+                    conf += 0.1
+                conf = round(min(max(conf, 0.4), 0.95), 2)
+
+                labels.append(PriceActionLabel(
+                    type="TOUCH_REVERSAL",
+                    level_name=lname,
+                    level_price=lprice,
+                    candle_index=i,
+                    candle_time=_candle_datetime(c),
+                    price_at_detection=close,
+                    confidence=conf,
+                    description=(
+                        f"Touch & reverse at {lname} ({lprice:.2f}) — "
+                        f"high {high:.2f} wicked into resistance, "
+                        f"closed {rejection:.1f}pts below"
+                        f"{' ✓ confirmed' if confirmed else ''}"
+                    ),
+                    direction="DOWN",
+                ))
+
+            # --- Support touch & reverse UP ---
+            if is_support and low <= lprice + touch_buffer and close > lprice:
+                lower_wick = min(open_, close) - low
+                if lower_wick < candle_range * 0.25:
+                    continue
+                rejection = close - lprice
+                wick_ratio = lower_wick / candle_range
+
+                confirmed = False
+                if i + 1 < len(candles):
+                    nc = candles[i + 1]
+                    if nc["close"] > close:
+                        confirmed = True
+
+                conf = 0.45 + wick_ratio * 0.25 + (rejection / atr_val) * 0.15
+                if confirmed:
+                    conf += 0.1
+                conf = round(min(max(conf, 0.4), 0.95), 2)
+
+                labels.append(PriceActionLabel(
+                    type="TOUCH_REVERSAL",
+                    level_name=lname,
+                    level_price=lprice,
+                    candle_index=i,
+                    candle_time=_candle_datetime(c),
+                    price_at_detection=close,
+                    confidence=conf,
+                    description=(
+                        f"Touch & reverse at {lname} ({lprice:.2f}) — "
+                        f"low {low:.2f} wicked into support, "
+                        f"closed {rejection:.1f}pts above"
+                        f"{' ✓ confirmed' if confirmed else ''}"
+                    ),
+                    direction="UP",
+                ))
+
+    return labels
+
+
 def compute_zone_stats(candles: List[dict], levels: dict,
                        atr_val: float) -> dict:
     """
@@ -452,8 +562,9 @@ def analyse(candles: List[dict], levels: dict,
     sr_flips = detect_sr_flips(retests)
     consolidations = detect_consolidation(candles, augmented_levels, atr_val)
     pullbacks = detect_pullbacks(candles, atr_val)
+    touch_reversals = detect_touch_reversals(candles, augmented_levels, atr_val)
 
-    all_labels = breakouts + retests + sr_flips + consolidations + pullbacks
+    all_labels = breakouts + retests + sr_flips + consolidations + pullbacks + touch_reversals
     # Sort by candle index (chronological)
     all_labels.sort(key=lambda l: l.candle_index)
 
@@ -468,6 +579,7 @@ def analyse(candles: List[dict], levels: dict,
     n_flips = sum(1 for l in all_labels if l.type == "SR_FLIP")
     n_consol = sum(1 for l in all_labels if l.type == "CONSOLIDATION")
     n_pullbacks = sum(1 for l in all_labels if l.type == "PULLBACK")
+    n_touch_rev = sum(1 for l in all_labels if l.type == "TOUCH_REVERSAL")
 
     if n_breakouts:
         summary_parts.append(f"{n_breakouts} breakout/breakdown(s)")
@@ -481,6 +593,8 @@ def analyse(candles: List[dict], levels: dict,
         summary_parts.append(f"{n_consol} consolidation(s)")
     if n_pullbacks:
         summary_parts.append(f"{n_pullbacks} pullback(s)")
+    if n_touch_rev:
+        summary_parts.append(f"{n_touch_rev} touch reversal(s)")
 
     summary = f"Detected {len(all_labels)} patterns: " + ", ".join(summary_parts) if summary_parts else "No significant patterns detected"
 

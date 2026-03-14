@@ -69,31 +69,41 @@ class PriceActionViewModel extends ChangeNotifier {
   Future<void> confirmLabel(int labelId, bool correct, {String notes = ''}) async {
     try {
       await _api.confirmLabel(labelId, correct, notes: notes);
-      // Reload labels to reflect change
-      await _loadLabels();
-    } catch (e) {
-      _error = 'Failed to confirm label: $e';
-      notifyListeners();
-    }
-  }
-
-  Future<void> _loadLabels() async {
-    try {
-      final data = await _api.getPriceActionLabels(_symbol);
-      final labels = (data['labels'] as List? ?? [])
-          .map((l) => PriceActionLabel.fromJson(l as Map<String, dynamic>))
-          .toList();
+      // Update the label locally instead of re-fetching (avoids symbol mismatch)
       if (_result != null) {
+        final updatedLabels = _result!.labels.map((l) {
+          if (l.id == labelId) {
+            return PriceActionLabel(
+              id: l.id,
+              type: l.type,
+              levelName: l.levelName,
+              levelPrice: l.levelPrice,
+              candleTime: l.candleTime,
+              priceAtDetection: l.priceAtDetection,
+              confidence: l.confidence,
+              description: l.description,
+              direction: l.direction,
+              userConfirmed: true,
+              userCorrect: correct,
+              userNotes: notes,
+            );
+          }
+          return l;
+        }).toList();
         _result = PriceActionResult(
-          labels: labels,
+          labels: updatedLabels,
           zoneStats: _result!.zoneStats,
           vwap: _result!.vwap,
           atr: _result!.atr,
           summary: _result!.summary,
           candles: _result!.candles,
         );
+        notifyListeners();
       }
+    } catch (e) {
+      _error = 'Failed to confirm label: $e';
       notifyListeners();
-    } catch (_) {}
+    }
   }
+
 }

@@ -313,11 +313,25 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             from kite_data import get_instrument_token
             sym  = symbol.upper()
             tok  = get_instrument_token(kite, symbol, exchange)
-        prev    = get_prev_day_ohlc(kite, tok)
-        lv      = camarilla.calculate(prev["high"], prev["low"], prev["close"])
-
         target_date = datetime.date.fromisoformat(date) if date else datetime.date.today()
         date_str = target_date.strftime("%Y-%m-%d")
+
+        # For historical dates, compute levels from that date's prev day
+        if date and target_date != datetime.date.today():
+            lookback = target_date - datetime.timedelta(days=7)
+            daily = kite.historical_data(tok, lookback.strftime("%Y-%m-%d"),
+                                         date_str, "day")
+            prev_days = [d for d in daily
+                         if (d["date"].date() if hasattr(d["date"], "date") else d["date"]) < target_date]
+            if prev_days:
+                p = prev_days[-1]
+                prev = {"high": p["high"], "low": p["low"], "close": p["close"]}
+            else:
+                prev = get_prev_day_ohlc(kite, tok)
+        else:
+            prev = get_prev_day_ohlc(kite, tok)
+
+        lv = camarilla.calculate(prev["high"], prev["low"], prev["close"])
         raw     = kite.historical_data(tok, date_str, date_str, "%dminute" % interval)
 
         candles = []
@@ -372,11 +386,25 @@ def analyse_candles_with_llm(symbol: str, body: AnalyseRequest):
             sym = symbol.upper()
             tok = get_instrument_token(kite, symbol, body.exchange)
 
-        prev = get_prev_day_ohlc(kite, tok)
-        lv = camarilla.calculate(prev["high"], prev["low"], prev["close"])
-
         target_date = datetime.date.fromisoformat(body.date) if body.date else datetime.date.today()
         date_str = target_date.strftime("%Y-%m-%d")
+
+        # For historical dates, compute levels from that date's prev day
+        if body.date and target_date != datetime.date.today():
+            lookback = target_date - datetime.timedelta(days=7)
+            daily = kite.historical_data(tok, lookback.strftime("%Y-%m-%d"),
+                                         date_str, "day")
+            prev_days = [d for d in daily
+                         if (d["date"].date() if hasattr(d["date"], "date") else d["date"]) < target_date]
+            if prev_days:
+                p = prev_days[-1]
+                prev = {"high": p["high"], "low": p["low"], "close": p["close"]}
+            else:
+                prev = get_prev_day_ohlc(kite, tok)
+        else:
+            prev = get_prev_day_ohlc(kite, tok)
+
+        lv = camarilla.calculate(prev["high"], prev["low"], prev["close"])
         raw = kite.historical_data(tok, date_str, date_str, "%dminute" % body.interval)
 
         if not raw:
@@ -569,13 +597,30 @@ def get_price_action(symbol: str, exchange: str = "NFO", interval: int = 15,
             tok = get_instrument_token(kite, symbol, exchange)
 
         # Get prev day OHLC for Camarilla levels
-        prev = get_prev_day_ohlc(kite, tok)
-        levels = indicators.camarilla_levels(prev["high"], prev["low"], prev["close"])
-
-        # Parse date range if provided
+        # When analysing historical dates, use the prev day relative to from_date
         import datetime as _dt
         fd = _dt.date.fromisoformat(from_date) if from_date else None
         td = _dt.date.fromisoformat(to_date) if to_date else None
+
+        if fd:
+            # Fetch daily candles around from_date to get the previous trading day
+            lookback = fd - _dt.timedelta(days=7)
+            daily = kite.historical_data(tok, lookback.strftime("%Y-%m-%d"),
+                                         fd.strftime("%Y-%m-%d"), "day")
+            # Find the last completed day BEFORE from_date
+            prev_days = [d for d in daily
+                         if (d["date"].date() if hasattr(d["date"], "date") else d["date"]) < fd]
+            if not prev_days:
+                raise HTTPException(status_code=400,
+                    detail=f"No previous day data found before {from_date}")
+            p = prev_days[-1]
+            prev = {"high": p["high"], "low": p["low"], "close": p["close"],
+                     "open": p["open"], "volume": p["volume"],
+                     "date": str(p["date"])}
+        else:
+            prev = get_prev_day_ohlc(kite, tok)
+
+        levels = indicators.camarilla_levels(prev["high"], prev["low"], prev["close"])
 
         # Fetch candles
         candles = historical_data.fetch_multi_day_intraday(
@@ -586,16 +631,19 @@ def get_price_action(symbol: str, exchange: str = "NFO", interval: int = 15,
             return {"symbol": sym, "labels": [], "zone_stats": {},
                     "summary": "No candle data available", "vwap": 0, "atr": 0}
 
-        # Compute VWAP (on today's candles only)
-        today_str = _dt.date.today().strftime("%Y-%m-%d")
-        today_candles = [c for c in candles if c.get("date") == today_str]
-        vwap_values = indicators.vwap(today_candles) if today_candles else None
+        # Compute VWAP on the target date's candles (or today if no date specified)
+        target_date_str = fd.strftime("%Y-%m-%d") if fd else _dt.date.today().strftime("%Y-%m-%d")
+        target_candles = [c for c in candles if c.get("date") == target_date_str]
+        # If no candles match the target date, use the last date's candles
+        if not target_candles and candles:
+            last_date = candles[-1].get("date", "")
+            target_candles = [c for c in candles if c.get("date") == last_date]
+        vwap_values = indicators.vwap(target_candles) if target_candles else None
 
         # For analysis, use full vwap across all candles (padded for non-today)
         full_vwap = None
         if vwap_values:
-            # Pad with None for older candles, actual VWAP for today
-            older_count = len(candles) - len(today_candles)
+            older_count = len(candles) - len(target_candles)
             full_vwap = [0.0] * older_count + vwap_values
 
         # Run price action analysis
@@ -611,6 +659,7 @@ def get_price_action(symbol: str, exchange: str = "NFO", interval: int = 15,
 
         result["symbol"] = sym
         result["levels"] = levels
+        result["prev_day"] = prev
         # Include raw candles for verification
         result["candles"] = candles
         return result

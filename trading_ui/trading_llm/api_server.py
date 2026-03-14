@@ -514,8 +514,19 @@ def _strong_signal(c: dict, prev: dict = None, lv = None) -> tuple:
         elif close > lv.h4:
             buy_pts += 10
 
+    # 9. OI activity (max 15)
+    oi_sig = c.get("oi_signal", "—")
+    if "Long Build" in oi_sig:
+        buy_pts += 15   # fresh buying — bullish
+    elif "Short Cover" in oi_sig:
+        buy_pts += 10   # shorts exiting — mildly bullish
+    elif "Short Build" in oi_sig:
+        sell_pts += 15  # fresh selling — bearish
+    elif "Long Unwind" in oi_sig:
+        sell_pts += 10  # longs exiting — mildly bearish
+
     # Normalize to 0-100
-    max_possible = 130
+    max_possible = 145
     buy_score = max(0, min(100, round(buy_pts / max_possible * 100)))
     sell_score = max(0, min(100, round(sell_pts / max_possible * 100)))
 
@@ -670,14 +681,7 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
                 else:
                     c["trend"] = "FLAT"
 
-        # Compute strong signal (needs all fields including trend)
-        for i, c in enumerate(candles):
-            prev_c = candles[i - 1] if i > 0 else None
-            score, label = _strong_signal(c, prev=prev_c, lv=lv)
-            c["strong_score"] = score
-            c["strong_signal"] = label
-
-        # OI activity classification (price + OI change)
+        # OI activity classification (price + OI change) — must run BEFORE strong signal
         for i, c in enumerate(candles):
             oi_now = c.get("oi", 0)
             if i == 0 or oi_now == 0:
@@ -702,6 +706,13 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
                 c["oi_signal"] = "Long Unwind ↓ %s" % oi_tag
             else:
                 c["oi_signal"] = "—"
+
+        # Compute strong signal (needs all fields including trend + OI)
+        for i, c in enumerate(candles):
+            prev_c = candles[i - 1] if i > 0 else None
+            score, label = _strong_signal(c, prev=prev_c, lv=lv)
+            c["strong_score"] = score
+            c["strong_signal"] = label
 
         return {"symbol": sym, "interval": interval, "date": date_str, "candles": candles, "levels": lv.as_dict()}
     except Exception as e:
@@ -1267,7 +1278,30 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     avg_vol = state["total_vol"] / (n + 1) if n >= 0 else 0
                     prev = state["closed_candles"][-1:] if state["closed_candles"] else None
                     enriched = _enrich_candle(candle, lv, prev_candles=prev, avg_vol=avg_vol)
+                    # OI classification before strong signal
                     prev_enriched = state["closed_candles"][-1] if state["closed_candles"] else None
+                    oi_now = candle.get("oi", 0)
+                    if prev_enriched and oi_now:
+                        oi_prev = prev_enriched.get("oi", 0)
+                        if oi_prev:
+                            oi_chg = oi_now - oi_prev
+                            price_up = enriched["close"] > prev_enriched["close"]
+                            oi_pct = abs(oi_chg) / oi_prev * 100 if oi_prev > 0 else 0
+                            oi_tag = "%.1f%%" % oi_pct if oi_pct >= 0.1 else ""
+                            if oi_chg > 0 and price_up:
+                                enriched["oi_signal"] = "Long Build ↑ %s" % oi_tag
+                            elif oi_chg < 0 and price_up:
+                                enriched["oi_signal"] = "Short Cover ↑ %s" % oi_tag
+                            elif oi_chg > 0 and not price_up:
+                                enriched["oi_signal"] = "Short Build ↓ %s" % oi_tag
+                            elif oi_chg < 0 and not price_up:
+                                enriched["oi_signal"] = "Long Unwind ↓ %s" % oi_tag
+                            else:
+                                enriched["oi_signal"] = "—"
+                        else:
+                            enriched["oi_signal"] = "—"
+                    else:
+                        enriched["oi_signal"] = "—"
                     score, label = _strong_signal(enriched, prev=prev_enriched, lv=lv)
                     enriched["strong_score"] = score
                     enriched["strong_signal"] = label

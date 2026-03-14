@@ -279,21 +279,39 @@ def get_levels(symbol: str, exchange: str = "NFO"):
 
 def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels) -> dict:
     close = c.get("close", 0)
+    opn   = c.get("open", 0)
     zone  = camarilla.signal_from_price(lv, close)
+    is_bearish = close < opn
+    is_bullish = close > opn
+    # Did the candle break through the level? (open on one side, close on the other)
+    broke_below_s3 = opn >= lv.s3 and close < lv.s3
+    broke_above_h3 = opn <= lv.h3 and close > lv.h3
+
     signal_map = {
         "ABOVE_H7": ("BUY",  "BREAKOUT", "Close above H7 — extreme breakout"),
         "H6_H7":    ("BUY",  "BREAKOUT", "Close H6->H7 — extended breakout"),
         "H5_H6":    ("BUY",  "BREAKOUT", "Close H5->H6 — extended breakout"),
         "H4_H5":    ("BUY",  "BREAKOUT", "Close above H4 (%.2f) — breakout confirmed" % lv.h4),
-        "H3_H4":    ("SELL", "REVERSAL", "Close near H3 (%.2f) — resistance reversal" % lv.h3),
         "CENTRAL":  ("HOLD", "NEUTRAL",  "Inside CENTRAL zone (S3=%.2f to H3=%.2f)" % (lv.s3, lv.h3)),
-        "S4_S3":    ("BUY",  "REVERSAL", "Close near S3 (%.2f) — support reversal" % lv.s3),
         "S5_S4":    ("SELL", "BREAKOUT", "Close below S4 (%.2f) — breakdown confirmed" % lv.s4),
         "S6_S5":    ("SELL", "BREAKOUT", "Close S5->S6 — extended breakdown"),
         "S7_S6":    ("SELL", "BREAKOUT", "Close S6->S7 — extended breakdown"),
         "BELOW_S7": ("SELL", "BREAKOUT", "Close below S7 — extreme breakdown"),
     }
-    sig, strat, reason = signal_map.get(zone, ("HOLD", "NEUTRAL", ""))
+
+    if zone == "H3_H4":
+        if broke_above_h3 or is_bullish:
+            sig, strat, reason = ("BUY", "BREAKOUT", "Close above H3 (%.2f) — breakout through resistance" % lv.h3)
+        else:
+            sig, strat, reason = ("SELL", "REVERSAL", "Close near H3 (%.2f) — resistance reversal" % lv.h3)
+    elif zone == "S4_S3":
+        if broke_below_s3 or is_bearish:
+            sig, strat, reason = ("SELL", "BREAKOUT", "Close below S3 (%.2f) — breakdown through support" % lv.s3)
+        else:
+            sig, strat, reason = ("BUY", "REVERSAL", "Close near S3 (%.2f) — support reversal" % lv.s3)
+    else:
+        sig, strat, reason = signal_map.get(zone, ("HOLD", "NEUTRAL", ""))
+
     trend = "—"
     return {**c, "zone": zone, "signal": sig, "strategy": strat, "reason": reason, "trend": trend}
 

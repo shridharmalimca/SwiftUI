@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/trading_models.dart';
+import '../models/trade_models.dart';
 import '../viewmodels/strategy_viewmodel.dart';
+import '../viewmodels/trade_viewmodel.dart';
 
 class StrategyView extends StatefulWidget {
   const StrategyView({super.key});
@@ -12,26 +14,48 @@ class StrategyView extends StatefulWidget {
 
 class _StrategyViewState extends State<StrategyView> {
   final _symbolCtrl = TextEditingController(text: 'NIFTY');
+  final _tpCtrl = TextEditingController(text: '50');
+  final _slCtrl = TextEditingController(text: '30');
+  final _lotsCtrl = TextEditingController(text: '1');
+  final _dateCtrl = TextEditingController();
   int? _expandedIdx;
 
   @override
   void dispose() {
     _symbolCtrl.dispose();
+    _tpCtrl.dispose();
+    _slCtrl.dispose();
+    _lotsCtrl.dispose();
+    _dateCtrl.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final vm = context.watch<StrategyViewModel>();
+    final tvm = context.watch<TradeViewModel>();
 
     return Scaffold(
       backgroundColor: const Color(0xFF1A1A2E),
       body: Column(
         children: [
+          // 1. Trade config card (horizontal)
+          _buildTradeConfigCard(tvm),
+          // 2. Positions card (collapsible)
+          if (tvm.positions.isNotEmpty)
+            _buildPositionsCard(tvm),
+          // 3. Strategy config + signals
           _buildConfigBar(vm),
           _buildStatusBar(vm),
           _buildLevelsRow(vm),
           Expanded(child: _buildCandleTable(vm)),
+          // Trade messages
+          if (tvm.error.isNotEmpty) _buildTradeMsg(tvm.error, true),
+          if (tvm.message.isNotEmpty) _buildTradeMsg(tvm.message, false),
+          if (tvm.placingTrade)
+            const LinearProgressIndicator(
+                color: Color(0xFF387ADF),
+                backgroundColor: Color(0xFF2A2A3E)),
         ],
       ),
     );
@@ -667,4 +691,370 @@ class _StrategyViewState extends State<StrategyView> {
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         ),
       );
+
+  // ── Trade Config Card ─────────────────────────────────────────────────────
+
+  Widget _buildTradeConfigCard(TradeViewModel tvm) {
+    final cfg = tvm.config;
+    return Container(
+      color: const Color(0xFF0F0F1E),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            const Icon(Icons.swap_vert, color: Color(0xFF387ADF), size: 16),
+            const SizedBox(width: 8),
+            // Index
+            _tradeDropdown(
+              label: 'Index',
+              value: tvm.selectedIndex,
+              items: cfg?.availableIndices ?? ['NIFTY'],
+              onChanged: (v) => tvm.setIndex(v!),
+            ),
+            const SizedBox(width: 10),
+            // Expiry
+            _tradeDropdown(
+              label: 'Expiry',
+              value: tvm.selectedExpiry.isNotEmpty ? tvm.selectedExpiry : null,
+              items: cfg?.expiries ?? [],
+              onChanged: (v) => tvm.setExpiry(v!),
+            ),
+            const SizedBox(width: 10),
+            // OTM
+            _tradeDropdown(
+              label: 'OTM',
+              value: tvm.otmLevel.toString(),
+              items: List.generate(10, (i) => '${i + 1}'),
+              onChanged: (v) => tvm.setOtmLevel(int.parse(v!)),
+            ),
+            const SizedBox(width: 10),
+            // Lots
+            _tradeField('Lots', _lotsCtrl, 50,
+                (v) => tvm.setLots(int.tryParse(v) ?? 1)),
+            const SizedBox(width: 10),
+            // TP%
+            _tradeField('TP%', _tpCtrl, 50,
+                (v) => tvm.setTpPct(double.tryParse(v) ?? 50)),
+            const SizedBox(width: 10),
+            // SL%
+            _tradeField('SL%', _slCtrl, 50,
+                (v) => tvm.setSlPct(double.tryParse(v) ?? 30)),
+            const SizedBox(width: 10),
+            // Dynamic info
+            if (cfg != null)
+              _tradeChip('Lot: ${cfg.lotSize}', Colors.white54),
+            const SizedBox(width: 6),
+            if (tvm.spot > 0)
+              _tradeChip('Spot: ${tvm.spot.toStringAsFixed(1)}', const Color(0xFF00C897)),
+            const SizedBox(width: 10),
+            // Sell buttons
+            if (tvm.ceStrikes.isNotEmpty)
+              _tradeSellBtn(tvm, tvm.ceStrikes.last, 'CE'),
+            const SizedBox(width: 6),
+            if (tvm.peStrikes.isNotEmpty)
+              _tradeSellBtn(tvm, tvm.peStrikes.last, 'PE'),
+            const SizedBox(width: 10),
+            // Simulate
+            SizedBox(
+              width: 90, height: 28,
+              child: TextField(
+                controller: _dateCtrl,
+                style: const TextStyle(color: Colors.white, fontSize: 10),
+                decoration: InputDecoration(
+                  hintText: 'YYYY-MM-DD',
+                  hintStyle: const TextStyle(color: Colors.white30, fontSize: 10),
+                  filled: true,
+                  fillColor: const Color(0xFF16213E),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(4),
+                      borderSide: const BorderSide(color: Color(0xFF2D3561))),
+                  enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(4),
+                      borderSide: const BorderSide(color: Color(0xFF2D3561))),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            if (tvm.ceStrikes.isNotEmpty)
+              _tradeSimBtn(tvm, tvm.ceStrikes.last, 'CE'),
+            const SizedBox(width: 4),
+            if (tvm.peStrikes.isNotEmpty)
+              _tradeSimBtn(tvm, tvm.peStrikes.last, 'PE'),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _tradeDropdown({
+    required String label,
+    String? value,
+    required List<String> items,
+    required ValueChanged<String?> onChanged,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(label, style: const TextStyle(color: Colors.white38, fontSize: 9)),
+        Container(
+          height: 28,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          decoration: BoxDecoration(
+            color: const Color(0xFF16213E),
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: const Color(0xFF2D3561)),
+          ),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              value: items.contains(value) ? value : null,
+              isDense: true,
+              dropdownColor: const Color(0xFF16213E),
+              style: const TextStyle(color: Colors.white, fontSize: 11),
+              items: items.map((e) => DropdownMenuItem(
+                    value: e,
+                    child: Text(e.length > 12 ? '${e.substring(0, 12)}…' : e,
+                        style: const TextStyle(fontSize: 10)),
+                  )).toList(),
+              onChanged: onChanged,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _tradeField(String label, TextEditingController ctrl, double w,
+      ValueChanged<String> onChanged) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(label, style: const TextStyle(color: Colors.white38, fontSize: 9)),
+        SizedBox(
+          width: w, height: 28,
+          child: TextField(
+            controller: ctrl,
+            onChanged: onChanged,
+            style: const TextStyle(color: Colors.white, fontSize: 11),
+            decoration: InputDecoration(
+              filled: true,
+              fillColor: const Color(0xFF16213E),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(4),
+                  borderSide: const BorderSide(color: Color(0xFF2D3561))),
+              enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(4),
+                  borderSide: const BorderSide(color: Color(0xFF2D3561))),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _tradeChip(String text, Color color) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.1),
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(color: color.withOpacity(0.3)),
+        ),
+        child: Text(text, style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.w600)),
+      );
+
+  Widget _tradeSellBtn(TradeViewModel tvm, StrikeInfo si, String type) {
+    final color = type == 'CE' ? Colors.red : const Color(0xFF00C897);
+    return InkWell(
+      onTap: tvm.placingTrade ? null : () => tvm.sellOption(si.strike, type),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.15),
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(color: color.withOpacity(0.4)),
+        ),
+        child: Text('Sell ${si.strike} $type ₹${si.ltp.toStringAsFixed(0)}',
+            style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.w600)),
+      ),
+    );
+  }
+
+  Widget _tradeSimBtn(TradeViewModel tvm, StrikeInfo si, String type) {
+    return InkWell(
+      onTap: tvm.placingTrade
+          ? null
+          : () => tvm.simulateTrade(si.strike, type, date: _dateCtrl.text.trim()),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+        decoration: BoxDecoration(
+          color: Colors.orange.withOpacity(0.12),
+          borderRadius: BorderRadius.circular(3),
+          border: Border.all(color: Colors.orange.withOpacity(0.3)),
+        ),
+        child: Text('Sim $type', style: const TextStyle(color: Colors.orange, fontSize: 9)),
+      ),
+    );
+  }
+
+  // ── Positions Card ────────────────────────────────────────────────────────
+
+  Widget _buildPositionsCard(TradeViewModel tvm) {
+    final all = tvm.positions;
+    double totalPnl = 0;
+    for (final p in all) {
+      totalPnl += p.pnlTotal;
+    }
+    final pnlColor = totalPnl > 0
+        ? const Color(0xFF00C897)
+        : (totalPnl < 0 ? Colors.redAccent : Colors.white54);
+
+    return Container(
+      constraints: const BoxConstraints(maxHeight: 160),
+      color: const Color(0xFF16213E),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Header
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+            child: Row(
+              children: [
+                const Icon(Icons.receipt_long, color: Color(0xFF387ADF), size: 14),
+                const SizedBox(width: 6),
+                Text('Positions (${all.length})',
+                    style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
+                const Spacer(),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: pnlColor.withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: pnlColor.withOpacity(0.3)),
+                  ),
+                  child: Text(
+                    'Total: ${totalPnl >= 0 ? "+" : ""}₹${totalPnl.toStringAsFixed(0)}',
+                    style: TextStyle(color: pnlColor, fontSize: 11, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(color: Color(0xFF2D3561), height: 8, thickness: 0.5),
+          // Scrollable rows
+          Flexible(
+            child: SingleChildScrollView(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: DataTable(
+                  columnSpacing: 12,
+                  headingRowHeight: 24,
+                  dataRowMinHeight: 28,
+                  dataRowMaxHeight: 28,
+                  headingTextStyle: const TextStyle(
+                      color: Colors.white54, fontSize: 10, fontWeight: FontWeight.w600),
+                  columns: const [
+                    DataColumn(label: Text('Time')),
+                    DataColumn(label: Text('Strike')),
+                    DataColumn(label: Text('Entry')),
+                    DataColumn(label: Text('Current')),
+                    DataColumn(label: Text('Exit')),
+                    DataColumn(label: Text('P&L')),
+                    DataColumn(label: Text('P&L ₹')),
+                    DataColumn(label: Text('TP%')),
+                    DataColumn(label: Text('SL%')),
+                    DataColumn(label: Text('Status')),
+                    DataColumn(label: Text('Reason')),
+                    DataColumn(label: Text('Action')),
+                  ],
+                  rows: all.map((p) => _posRow(tvm, p)).toList(),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  DataRow _posRow(TradeViewModel tvm, TradePosition p) {
+    final pnlColor = p.pnl > 0
+        ? const Color(0xFF00C897)
+        : (p.pnl < 0 ? Colors.redAccent : Colors.white54);
+    final statusColor = p.isOpen
+        ? Colors.orange
+        : (p.pnl >= 0 ? const Color(0xFF00C897) : Colors.redAccent);
+    final time = p.entryTime.length > 16
+        ? p.entryTime.substring(11, 16)
+        : p.entryTime;
+
+    return DataRow(cells: [
+      DataCell(Text(time, style: const TextStyle(color: Colors.white70, fontSize: 10))),
+      DataCell(Text('${p.strike} ${p.optionType}',
+          style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w600))),
+      DataCell(Text('₹${p.entryPrice.toStringAsFixed(1)}',
+          style: const TextStyle(color: Colors.white70, fontSize: 10))),
+      DataCell(Text('₹${p.currentPrice.toStringAsFixed(1)}',
+          style: TextStyle(color: pnlColor, fontSize: 10))),
+      DataCell(Text(p.exitPrice != null ? '₹${p.exitPrice!.toStringAsFixed(1)}' : '—',
+          style: const TextStyle(color: Colors.white54, fontSize: 10))),
+      DataCell(Text('${p.pnl >= 0 ? "+" : ""}${p.pnl.toStringAsFixed(1)}',
+          style: TextStyle(color: pnlColor, fontSize: 10, fontWeight: FontWeight.w600))),
+      DataCell(Text('${p.pnlTotal >= 0 ? "+" : ""}₹${p.pnlTotal.toStringAsFixed(0)}',
+          style: TextStyle(color: pnlColor, fontSize: 10, fontWeight: FontWeight.bold))),
+      DataCell(Text('${p.tpPct.toStringAsFixed(0)}%',
+          style: const TextStyle(color: Colors.white54, fontSize: 10))),
+      DataCell(Text('${p.slPct.toStringAsFixed(0)}%',
+          style: const TextStyle(color: Colors.white54, fontSize: 10))),
+      DataCell(Container(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+        decoration: BoxDecoration(
+          color: statusColor.withOpacity(0.15),
+          borderRadius: BorderRadius.circular(3),
+        ),
+        child: Text(p.status,
+            style: TextStyle(color: statusColor, fontSize: 9, fontWeight: FontWeight.w600)),
+      )),
+      DataCell(Text(p.exitReason ?? '—',
+          style: TextStyle(color: _reasonColor(p.exitReason), fontSize: 10))),
+      DataCell(p.isOpen
+          ? InkWell(
+              onTap: () => tvm.closePosition(p.id),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.red.withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(3),
+                  border: Border.all(color: Colors.red.withOpacity(0.3)),
+                ),
+                child: const Text('Close',
+                    style: TextStyle(color: Colors.redAccent, fontSize: 9, fontWeight: FontWeight.w600)),
+              ),
+            )
+          : const SizedBox()),
+    ]);
+  }
+
+  Color _reasonColor(String? reason) {
+    switch (reason) {
+      case 'TP': return const Color(0xFF00C897);
+      case 'SL': return Colors.redAccent;
+      case 'SL_TRAIL': return Colors.orange;
+      case 'EOD': return Colors.white54;
+      case 'MANUAL': return const Color(0xFF387ADF);
+      default: return Colors.white38;
+    }
+  }
+
+  Widget _buildTradeMsg(String msg, bool isError) {
+    final color = isError ? Colors.redAccent : const Color(0xFF00C897);
+    return Container(
+      color: color.withOpacity(0.08),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: Text(msg, style: TextStyle(color: color, fontSize: 11), textAlign: TextAlign.center),
+    );
+  }
 }

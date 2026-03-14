@@ -14,7 +14,6 @@ import 'views/model_view.dart';
 import 'views/price_action_view.dart';
 import 'views/signals_view.dart';
 import 'views/strategy_view.dart';
-import 'views/trade_view.dart';
 
 void main() {
   runApp(const TradingApp());
@@ -80,7 +79,7 @@ class _MainShellState extends State<MainShell> with SingleTickerProviderStateMix
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 6, vsync: this);
+    _tabs = TabController(length: 5, vsync: this);
   }
 
   @override
@@ -116,7 +115,6 @@ class _MainShellState extends State<MainShell> with SingleTickerProviderStateMix
           tabs: const [
             Tab(icon: Icon(Icons.lock_outline, size: 18), text: 'Login'),
             Tab(icon: Icon(Icons.analytics_outlined, size: 18), text: 'Strategy'),
-            Tab(icon: Icon(Icons.swap_vert, size: 18), text: 'Trade'),
             Tab(icon: Icon(Icons.candlestick_chart, size: 18), text: 'Price Action'),
             Tab(icon: Icon(Icons.school_outlined, size: 18), text: 'Training'),
             Tab(icon: Icon(Icons.smart_toy_outlined, size: 18), text: 'Model'),
@@ -128,7 +126,6 @@ class _MainShellState extends State<MainShell> with SingleTickerProviderStateMix
         children: const [
           LoginView(),
           StrategyView(),
-          TradeView(),
           PriceActionView(),
           SignalsView(),
           ModelView(),

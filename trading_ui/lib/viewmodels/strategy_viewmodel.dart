@@ -22,8 +22,6 @@ class StrategyViewModel extends ChangeNotifier {
   String               _statusMsg    = '';
   bool                 _loading      = false;
   bool                 _liveActive   = false;
-  bool                 _analysing    = false;
-  List<Map<String, dynamic>> _llmSignals = [];
 
   StreamSubscription?  _candleSub;
   StreamSubscription?  _ltpSub;
@@ -42,8 +40,6 @@ class StrategyViewModel extends ChangeNotifier {
   String            get statusMsg    => _statusMsg;
   bool              get loading      => _loading;
   bool              get liveActive   => _liveActive;
-  bool              get analysing    => _analysing;
-  List<Map<String, dynamic>> get llmSignals => _llmSignals;
 
   StrategyViewModel(this._api, this._ws);
 
@@ -60,7 +56,6 @@ class StrategyViewModel extends ChangeNotifier {
   Future<void> loadCandles() async {
     _loading = true;
     _statusMsg = 'Loading candles...';
-    _llmSignals = [];
     notifyListeners();
     try {
       final dateStr = _selectedDate != null
@@ -81,76 +76,12 @@ class StrategyViewModel extends ChangeNotifier {
         );
       }
       final dateLabel = dateStr ?? 'today';
-      _statusMsg = 'Loaded ${_candles.length} candles ($dateLabel) — tap AI Analyse for LLM signals';
+      _statusMsg = 'Loaded ${_candles.length} candles ($dateLabel)';
     } catch (e) {
       _statusMsg = 'Error: $e';
     }
     _loading = false;
     notifyListeners();
-  }
-
-  // ── Batch LLM Analysis (single Ollama call) ───────────────────────────────
-
-  Future<void> _analyseBatchLLM(String? dateStr) async {
-    _analysing = true;
-    _statusMsg = 'Analysing with AI (single batch call — this may take a few minutes)...';
-    notifyListeners();
-    try {
-      final data = await _api.analyseBatchWithLLM(_symbol,
-          exchange: _exchange, interval: _interval, date: dateStr);
-      _llmSignals = (data['llm_signals'] as List)
-          .map((s) => Map<String, dynamic>.from(s as Map))
-          .toList();
-      _mergeLLMSignals();
-      final count = _llmSignals.length;
-      final buyCount = _llmSignals.where((s) => s['signal'] == 'BUY').length;
-      final sellCount = _llmSignals.where((s) => s['signal'] == 'SELL').length;
-      _statusMsg = '🤖 AI: $count signal(s) — $buyCount BUY, $sellCount SELL (trained model + price action context)';
-    } catch (e) {
-      _statusMsg = 'AI Error: $e';
-    }
-    _analysing = false;
-    notifyListeners();
-  }
-
-  void _mergeLLMSignals() {
-    final llmMap = <int, Map<String, dynamic>>{};
-    for (final sig in _llmSignals) {
-      final idx = sig['candle_index'];
-      if (idx is int && idx >= 0 && idx < _candles.length) {
-        llmMap[idx] = sig;
-      }
-    }
-    for (final entry in llmMap.entries) {
-      final c = _candles[entry.key];
-      final sig = entry.value;
-      final conf = sig['confidence'] is num
-          ? (sig['confidence'] * 100).toStringAsFixed(0)
-          : '?';
-      _candles[entry.key] = CandleModel(
-        time: c.time,
-        open: c.open,
-        high: c.high,
-        low: c.low,
-        close: c.close,
-        volume: c.volume,
-        zone: c.zone,
-        signal: sig['signal'] ?? c.signal,
-        strategy: sig['strategy'] ?? c.strategy,
-        reason: '🤖 ${sig['reasoning'] ?? ''} (conf:$conf%)',
-        trend: c.trend,
-        signalId: c.signalId,
-      );
-    }
-  }
-
-  // ── LLM Analysis ──────────────────────────────────────────────────────────
-
-  Future<void> analyseWithLLM({List<int>? candleIndices}) async {
-    final dateStr = _selectedDate != null
-        ? '${_selectedDate!.year}-${_selectedDate!.month.toString().padLeft(2, '0')}-${_selectedDate!.day.toString().padLeft(2, '0')}'
-        : null;
-    await _analyseBatchLLM(dateStr);
   }
 
   // ── Live WebSocket ────────────────────────────────────────────────────────

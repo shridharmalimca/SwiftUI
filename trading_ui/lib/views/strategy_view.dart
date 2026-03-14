@@ -263,7 +263,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  const cols = ['Time', 'Close', 'Buy%', 'Sell%', 'Vol', 'Flow', 'Trend', 'Zone', 'Signal', 'Strategy', 'Reason'];
+  const cols = ['Time', 'Close', 'Buy%', 'Sell%', 'Vol', 'Flow', 'Trend', 'Zone', 'Signal', 'Final', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -439,7 +439,7 @@ class _StrategyViewState extends State<StrategyView> {
             _cell(cells[6], 52,  header: header),    // Trend
             _cell(cells[7], 100, header: header),    // Zone
             _cell(cells[8], 60,  header: header),    // Signal
-            _cell(cells[9], 88,  header: header),    // Strategy
+            _cell(cells[9], 110, header: header),    // Final
             Expanded(child: Text(cells[10],
                 style: TextStyle(
                     color: header ? Colors.white70 : Colors.white54,
@@ -502,11 +502,46 @@ class _StrategyViewState extends State<StrategyView> {
           SizedBox(width: 100, child: _zoneBadge(c.zone, small: true)),
           SizedBox(width: 60, child: Text(c.signal,
               style: TextStyle(color: sigColor, fontSize: 12, fontWeight: FontWeight.bold))),
-          _cell(c.strategy, 88, color: sigColor.withOpacity(0.8)),
+          _strongSignalBadge(c.strongSignal, c.strongScore, 110),
           Expanded(child: Text(c.reason,
               style: const TextStyle(color: Colors.white54, fontSize: 11),
               overflow: TextOverflow.ellipsis)),
         ],
+      ),
+    );
+  }
+
+  Widget _strongSignalBadge(String label, int score, double width) {
+    Color bg, fg;
+    if (label.contains('STRONG BUY')) {
+      bg = const Color(0xFF00C897);
+      fg = Colors.white;
+    } else if (label.contains('STRONG SELL')) {
+      bg = const Color(0xFFFF5252);
+      fg = Colors.white;
+    } else if (label.startsWith('BUY')) {
+      bg = const Color(0xFF00C897).withOpacity(0.3);
+      fg = const Color(0xFF00C897);
+    } else if (label.startsWith('SELL')) {
+      bg = const Color(0xFFFF5252).withOpacity(0.3);
+      fg = const Color(0xFFFF5252);
+    } else {
+      bg = Colors.white.withOpacity(0.08);
+      fg = Colors.white38;
+    }
+    return SizedBox(
+      width: width,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: bg.withOpacity(label.contains('STRONG') ? 0.9 : 0.15),
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(color: fg.withOpacity(0.4)),
+        ),
+        child: Text(label,
+            style: TextStyle(color: fg, fontSize: 10,
+                fontWeight: label.contains('STRONG') ? FontWeight.bold : FontWeight.w500),
+            overflow: TextOverflow.ellipsis),
       ),
     );
   }

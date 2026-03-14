@@ -14,6 +14,8 @@ class CandleModel {
   final int buyPressure;
   final int sellPressure;
   final String flow;
+  final int strongScore;
+  final String strongSignal;
   final int? signalId;
 
   const CandleModel({
@@ -32,6 +34,8 @@ class CandleModel {
     this.buyPressure = 50,
     this.sellPressure = 50,
     this.flow = '—',
+    this.strongScore = 0,
+    this.strongSignal = '',
     this.signalId,
   });
 
@@ -51,6 +55,8 @@ class CandleModel {
         buyPressure:  (j['buy_pressure'] ?? 50).toInt(),
         sellPressure: (j['sell_pressure'] ?? 50).toInt(),
         flow:         j['flow'] ?? '—',
+        strongScore:  (j['strong_score'] ?? 0).toInt(),
+        strongSignal: j['strong_signal'] ?? '',
         signalId:     j['signal_id'],
       );
 }

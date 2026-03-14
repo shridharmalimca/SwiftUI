@@ -371,10 +371,13 @@ def _price_flow(c: dict, prev_candles: list) -> str:
     if cur_body > p1_body * 1.0 and p1_body > 0:
         p1_bull = p1_c > p1_o
         cur_bull = cur_c > cur_o
+        p1_range = p1_h - p1_l
         if p1_bull and not cur_bull and cur_o >= p1_c and cur_c <= p1_o:
-            return "⮔ REV ↓"
+            rev_pct = round(cur_body / p1_range * 100) if p1_range > 0 else 0
+            return "⮔ REV ↓ %d%%" % min(rev_pct, 100)
         if not p1_bull and cur_bull and cur_c >= p1_o and cur_o <= p1_c:
-            return "⮔ REV ↑"
+            rev_pct = round(cur_body / p1_range * 100) if p1_range > 0 else 0
+            return "⮔ REV ↑ %d%%" % min(rev_pct, 100)
 
     # HH/HL or LH/LL continuation
     hh_hl = cur_h > p1_h and cur_l > p1_l  # bullish continuation

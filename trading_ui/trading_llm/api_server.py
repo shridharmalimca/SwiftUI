@@ -313,13 +313,58 @@ def get_levels(symbol: str, exchange: str = "NFO"):
 
 # ── Candles + Signals ─────────────────────────────────────────────────────────
 
-def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels) -> dict:
+def _wick_analysis(c: dict, lv: camarilla.CamarillaLevels) -> str:
+    """Analyse candle wicks for rejection/acceptance at key levels."""
+    high  = c.get("high", 0)
+    low   = c.get("low", 0)
     close = c.get("close", 0)
     opn   = c.get("open", 0)
+    body  = abs(close - opn)
+    upper_wick = high - max(close, opn)
+    lower_wick = min(close, opn) - low
+    total_range = high - low
+    if total_range == 0:
+        return ""
+
+    notes = []
+    # Long lower wick near support = bullish rejection
+    if lower_wick > body * 1.5 and low <= lv.s3:
+        notes.append("↑ wick rejection at S3 (%.0f)" % lv.s3)
+    elif lower_wick > body * 1.5 and low <= lv.s4:
+        notes.append("↑ wick rejection at S4 (%.0f)" % lv.s4)
+    # Long upper wick near resistance = bearish rejection
+    if upper_wick > body * 1.5 and high >= lv.h3:
+        notes.append("↓ wick rejection at H3 (%.0f)" % lv.h3)
+    elif upper_wick > body * 1.5 and high >= lv.h4:
+        notes.append("↓ wick rejection at H4 (%.0f)" % lv.h4)
+    return "; ".join(notes)
+
+
+def _vol_signal(vol: int, avg_vol: float, is_bullish: bool) -> str:
+    """Classify volume as buying/selling pressure with strength."""
+    if avg_vol <= 0 or vol <= 0:
+        return "—"
+    ratio = vol / avg_vol
+    side = "BUY" if is_bullish else "SELL"
+    if ratio >= 2.0:
+        return "▲▲ %s %.1fx" % (side, ratio)
+    elif ratio >= 1.3:
+        return "▲ %s %.1fx" % (side, ratio)
+    elif ratio >= 0.7:
+        return "%s %.1fx" % (side, ratio)
+    else:
+        return "▽ LOW %.1fx" % ratio
+
+
+def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels,
+                   prev_candles: list = None, avg_vol: float = 0) -> dict:
+    close = c.get("close", 0)
+    opn   = c.get("open", 0)
+    vol   = c.get("volume", 0)
     zone  = camarilla.signal_from_price(lv, close)
     is_bearish = close < opn
     is_bullish = close > opn
-    # Did the candle break through the level? (open on one side, close on the other)
+    # Did the candle break through the level?
     broke_below_s3 = opn >= lv.s3 and close < lv.s3
     broke_above_h3 = opn <= lv.h3 and close > lv.h3
 
@@ -348,8 +393,25 @@ def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels) -> dict:
     else:
         sig, strat, reason = signal_map.get(zone, ("HOLD", "NEUTRAL", ""))
 
+    # Wick analysis
+    wick = _wick_analysis(c, lv)
+    if wick:
+        reason += " | " + wick
+
+    # Higher-high / lower-low continuation check
+    if prev_candles and len(prev_candles) >= 1:
+        prev = prev_candles[-1]
+        if c.get("low", 0) > prev.get("low", 0) and c.get("high", 0) > prev.get("high", 0):
+            reason += " | ↑ higher-high & higher-low"
+        elif c.get("high", 0) < prev.get("high", 0) and c.get("low", 0) < prev.get("low", 0):
+            reason += " | ↓ lower-high & lower-low"
+
+    # Volume analysis
+    vol_sig = _vol_signal(vol, avg_vol, is_bullish)
+
     trend = "—"
-    return {**c, "zone": zone, "signal": sig, "strategy": strat, "reason": reason, "trend": trend}
+    return {**c, "zone": zone, "signal": sig, "strategy": strat,
+            "reason": reason, "trend": trend, "vol_signal": vol_sig}
 
 
 @app.get("/candles/{symbol}")
@@ -389,6 +451,7 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
         raw     = kite.historical_data(tok, date_str, date_str, "%dminute" % interval)
 
         candles = []
+        candles_raw = []
         for c in raw:
             candle = {
                 "time":   c["date"].strftime("%Y-%m-%d %H:%M") if hasattr(c["date"], "strftime") else str(c["date"])[:16],
@@ -398,7 +461,15 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
                 "close":  c["close"],
                 "volume": c["volume"],
             }
-            candles.append(_enrich_candle(candle, lv))
+            candles_raw.append(candle)
+
+        # Compute average volume for relative comparison
+        total_vol = sum(c["volume"] for c in candles_raw)
+        avg_vol = total_vol / len(candles_raw) if candles_raw else 0
+
+        for i, candle in enumerate(candles_raw):
+            prev = candles_raw[:i] if i > 0 else None
+            candles.append(_enrich_candle(candle, lv, prev_candles=prev, avg_vol=avg_vol))
 
         # Add trend field using last 3 closes
         for i, c in enumerate(candles):
@@ -921,8 +992,8 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             "prev_day": prev,
         }))
 
-        # Candle builder state
-        state = {"current": None}
+        # Candle builder state + volume context
+        state = {"current": None, "closed_candles": [], "total_vol": 0}
 
         def bucket(ts, mins):
             total = ts.hour * 60 + ts.minute
@@ -970,7 +1041,12 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                 if closed:
                     c_time = closed["time"].strftime("%H:%M") if hasattr(closed["time"], "strftime") else str(closed["time"])
                     candle = {**closed, "time": c_time}
-                    enriched = _enrich_candle(candle, lv)
+                    n = len(state["closed_candles"])
+                    state["total_vol"] += candle.get("volume", 0)
+                    avg_vol = state["total_vol"] / (n + 1) if n >= 0 else 0
+                    prev = state["closed_candles"][-1:] if state["closed_candles"] else None
+                    enriched = _enrich_candle(candle, lv, prev_candles=prev, avg_vol=avg_vol)
+                    state["closed_candles"].append(candle)
                     candle_event = {"type": "candle_close", "candle": enriched}
                     asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(candle_event)), loop)
 

@@ -45,6 +45,8 @@ from kite_data import get_kite_client, get_near_month_futures, get_prev_day_ohlc
 import indicators
 import historical_data
 import price_action
+import ollama_agent
+import fine_tune
 
 app = FastAPI(title="Trading LLM API", version="1.0.0")
 
@@ -342,6 +344,162 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
                     c["trend"] = "FLAT"
 
         return {"symbol": sym, "interval": interval, "date": date_str, "candles": candles, "levels": lv.as_dict()}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ── LLM Signal Analysis on Historical Candles ─────────────────────────────────
+
+class AnalyseRequest(BaseModel):
+    exchange: str = "NFO"
+    interval: int = 15
+    date: Optional[str] = None
+    candle_indices: Optional[list[int]] = None   # analyse specific candles; None = auto-pick key candles
+
+
+@app.post("/candles/{symbol}/analyse")
+def analyse_candles_with_llm(symbol: str, body: AnalyseRequest):
+    """Run Ollama LLM analysis on selected candles (BUY/SELL zone candles)."""
+    _require_auth()
+    try:
+        kite = _kite()
+        if body.exchange.upper() == "NFO" and not any(c.isdigit() for c in symbol):
+            fut = get_near_month_futures(kite, symbol)
+            tok = fut["instrument_token"]
+            sym = fut["tradingsymbol"]
+        else:
+            from kite_data import get_instrument_token
+            sym = symbol.upper()
+            tok = get_instrument_token(kite, symbol, body.exchange)
+
+        prev = get_prev_day_ohlc(kite, tok)
+        lv = camarilla.calculate(prev["high"], prev["low"], prev["close"])
+
+        target_date = datetime.date.fromisoformat(body.date) if body.date else datetime.date.today()
+        date_str = target_date.strftime("%Y-%m-%d")
+        raw = kite.historical_data(tok, date_str, date_str, "%dminute" % body.interval)
+
+        if not raw:
+            return {"symbol": sym, "date": date_str, "llm_signals": [], "message": "No candles found"}
+
+        # Build enriched candles
+        candles = []
+        for c in raw:
+            candle = {
+                "time": c["date"].strftime("%Y-%m-%d %H:%M") if hasattr(c["date"], "strftime") else str(c["date"])[:16],
+                "open": c["open"], "high": c["high"], "low": c["low"],
+                "close": c["close"], "volume": c["volume"],
+            }
+            candles.append(_enrich_candle(candle, lv))
+
+        # Pick which candles to analyse with LLM
+        if body.candle_indices:
+            indices = [i for i in body.candle_indices if 0 <= i < len(candles)]
+        else:
+            # Auto-pick: candles with BUY or SELL signal (skip HOLD)
+            indices = [i for i, c in enumerate(candles) if c.get("signal") in ("BUY", "SELL")]
+            # Limit to max 10 to avoid excessive Ollama calls
+            if len(indices) > 10:
+                indices = indices[-10:]
+
+        # Run price action analysis for context
+        import datetime as _dt
+        fd = target_date
+        td = target_date
+        hist_candles = historical_data.fetch_multi_day_intraday(
+            kite, tok, sym, body.exchange, days=1, interval_mins=body.interval,
+            from_date=fd, to_date=td)
+        levels_dict = indicators.camarilla_levels(prev["high"], prev["low"], prev["close"])
+        today_candles = hist_candles if hist_candles else []
+        vwap_values = indicators.vwap(today_candles) if today_candles else None
+        pa_result = price_action.analyse(today_candles, levels_dict, vwap_values) if today_candles else {}
+
+        pa_ctx = {
+            "labels": pa_result.get("labels", []),
+            "zone_stats": pa_result.get("zone_stats", {}),
+            "vwap": pa_result.get("vwap", 0),
+            "atr": pa_result.get("atr", 0),
+            "summary": pa_result.get("summary", ""),
+        }
+
+        # Run Ollama on each selected candle
+        llm_signals = []
+        for idx in indices:
+            c = candles[idx]
+            try:
+                sig = ollama_agent.generate_signal(
+                    sym, c["close"], lv,
+                    exchange=body.exchange,
+                    price_action_ctx=pa_ctx,
+                )
+                llm_signals.append({
+                    "candle_index": idx,
+                    "candle_time": c["time"],
+                    "close": c["close"],
+                    "zone": c.get("zone", ""),
+                    "llm_signal": sig.get("signal", ""),
+                    "strategy": sig.get("strategy", ""),
+                    "entry": sig.get("entry"),
+                    "target": sig.get("target"),
+                    "stop_loss": sig.get("stop_loss"),
+                    "risk_reward": sig.get("risk_reward"),
+                    "confidence": sig.get("confidence", 0),
+                    "reasoning": sig.get("reasoning", ""),
+                    "signal_id": sig.get("id"),
+                })
+            except Exception as ex:
+                llm_signals.append({
+                    "candle_index": idx,
+                    "candle_time": c["time"],
+                    "close": c["close"],
+                    "error": str(ex),
+                })
+
+        return {
+            "symbol": sym,
+            "date": date_str,
+            "total_candles": len(candles),
+            "analysed_count": len(indices),
+            "llm_signals": llm_signals,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ── Fine-Tune Model ──────────────────────────────────────────────────────────
+
+class FineTuneRequest(BaseModel):
+    base_model: Optional[str] = None
+    model_name: Optional[str] = None
+
+
+@app.post("/model/fine-tune")
+def fine_tune_model(body: FineTuneRequest):
+    """Build a custom Ollama model from confirmed training labels."""
+    try:
+        result = fine_tune.create_custom_model(
+            base_model=body.base_model,
+            model_name=body.model_name,
+        )
+        return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/model/fine-tune/preview")
+def fine_tune_preview():
+    """Preview the Modelfile that would be generated."""
+    try:
+        labels = fine_tune.get_confirmed_labels()
+        if not labels:
+            return {"num_examples": 0, "modelfile": "", "message": "No confirmed labels"}
+        modelfile = fine_tune.generate_modelfile(labels=labels)
+        return {
+            "num_examples": len(labels),
+            "num_correct": sum(1 for l in labels if l.get("user_correct") == 1),
+            "num_incorrect": sum(1 for l in labels if l.get("user_correct") == 0),
+            "modelfile": modelfile,
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

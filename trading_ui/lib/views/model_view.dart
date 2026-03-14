@@ -82,12 +82,62 @@ class _ModelViewState extends State<ModelView> {
                   ),
                 ]),
 
+                const SizedBox(height: 24),
+
+                // Fine-tune section
+                _buildCard(children: [
+                  Row(children: [
+                    const Icon(Icons.model_training, color: Color(0xFF7B2DDB), size: 22),
+                    const SizedBox(width: 8),
+                    const Text('Fine-Tune Model',
+                        style: TextStyle(color: Colors.white, fontSize: 16,
+                            fontWeight: FontWeight.bold)),
+                  ]),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Build a custom Ollama model with confirmed training patterns baked in. '
+                    'This creates a new model variant that remembers your patterns without needing prompt injection.',
+                    style: TextStyle(color: Colors.white38, fontSize: 12, height: 1.4),
+                  ),
+                  const SizedBox(height: 16),
+                  // Stats row
+                  Row(children: [
+                    _statChip('Training Data', '${vm.ftExamples}', Colors.white70),
+                    const SizedBox(width: 12),
+                    _statChip('Correct', '${vm.ftCorrect}', const Color(0xFF00C897)),
+                    const SizedBox(width: 12),
+                    _statChip('Incorrect', '${vm.ftIncorrect}', const Color(0xFFFF5252)),
+                  ]),
+                  const SizedBox(height: 16),
+                  _buildButton(
+                    label: vm.finetuning ? 'Building Model...' : 'Fine-Tune Now',
+                    icon: Icons.auto_fix_high,
+                    color: const Color(0xFF7B2DDB),
+                    onTap: (vm.finetuning || vm.ftExamples == 0)
+                        ? null
+                        : () => vm.fineTune(),
+                  ),
+                  if (vm.ftExamples == 0)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: Text(
+                        'No confirmed training labels yet. Go to Training tab and mark patterns as correct/incorrect first.',
+                        style: TextStyle(color: Colors.orange, fontSize: 11),
+                      ),
+                    ),
+                ]),
+
+                if (vm.ftMessage.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  _buildMessage(vm.ftMessage),
+                ],
+
                 if (vm.message.isNotEmpty) ...[
                   const SizedBox(height: 16),
                   _buildMessage(vm.message),
                 ],
 
-                if (vm.loading) ...[
+                if (vm.loading || vm.finetuning) ...[
                   const SizedBox(height: 24),
                   const LinearProgressIndicator(
                       color: Color(0xFF387ADF),
@@ -205,4 +255,19 @@ class _ModelViewState extends State<ModelView> {
           textAlign: TextAlign.center),
     );
   }
+
+  Widget _statChip(String label, String value, Color color) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: color.withOpacity(0.2)),
+        ),
+        child: Column(children: [
+          Text(value,
+              style: TextStyle(color: color, fontSize: 16, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 2),
+          Text(label, style: TextStyle(color: color.withOpacity(0.7), fontSize: 10)),
+        ]),
+      );
 }

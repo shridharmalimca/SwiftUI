@@ -139,6 +139,17 @@ class _StrategyViewState extends State<StrategyView> {
             _actionBtn('Load', Icons.refresh, const Color(0xFF387ADF),
                 () { vm.setSymbol(_symbolCtrl.text.trim()); vm.loadCandles(); }),
             const SizedBox(width: 8),
+            // Analyse with AI button
+            if (vm.candles.isNotEmpty && !vm.liveActive)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: _actionBtn(
+                  vm.analysing ? 'Analysing...' : 'AI Analyse',
+                  Icons.psychology,
+                  const Color(0xFF7B2DDB),
+                  vm.analysing ? () {} : () => vm.analyseWithLLM(),
+                ),
+              ),
             if (vm.liveActive)
               _actionBtn('Stop Live', Icons.stop, Colors.red.shade700, vm.stopLive)
             else
@@ -268,6 +279,14 @@ class _StrategyViewState extends State<StrategyView> {
       children: [
         // Live candle banner (when live feed is active)
         if (vm.liveActive && vm.ltp > 0) _buildLiveCandle(vm),
+        // LLM Signals Panel
+        if (vm.llmSignals.isNotEmpty) _buildLLMSignalsPanel(vm),
+        // Analysing indicator
+        if (vm.analysing)
+          const Padding(
+            padding: EdgeInsets.all(8),
+            child: LinearProgressIndicator(color: Color(0xFF7B2DDB), backgroundColor: Color(0xFF2A2A3E)),
+          ),
         // Header
         _tableRow(cells: cols, header: true),
         const Divider(height: 1, color: Color(0xFF2D3561)),
@@ -294,6 +313,101 @@ class _StrategyViewState extends State<StrategyView> {
           ),
         ),
       ],
+    );
+  }
+
+  // ── LLM Signals Panel ──────────────────────────────────────────────────────
+
+  Widget _buildLLMSignalsPanel(StrategyViewModel vm) {
+    final signals = vm.llmSignals;
+    return Container(
+      margin: const EdgeInsets.all(8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0F0F23),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFF7B2DDB).withOpacity(0.4)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            const Icon(Icons.psychology, color: Color(0xFF7B2DDB), size: 18),
+            const SizedBox(width: 8),
+            Text('Ollama LLM Analysis — ${signals.length} signal(s)',
+                style: const TextStyle(color: Color(0xFF7B2DDB), fontSize: 13,
+                    fontWeight: FontWeight.bold)),
+            const Spacer(),
+            InkWell(
+              onTap: () => setState(() => vm.llmSignals.clear()),
+              child: const Icon(Icons.close, color: Colors.white38, size: 16),
+            ),
+          ]),
+          const SizedBox(height: 8),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 180),
+            child: ListView.separated(
+              shrinkWrap: true,
+              itemCount: signals.length,
+              separatorBuilder: (_, __) => const Divider(height: 1, color: Color(0xFF2D3561)),
+              itemBuilder: (_, i) {
+                final s = signals[i];
+                final hasError = s.containsKey('error');
+                final sigStr = s['llm_signal'] ?? '';
+                final color = sigStr == 'BUY' ? const Color(0xFF00C897)
+                    : sigStr == 'SELL' ? const Color(0xFFFF5252) : Colors.white38;
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: hasError
+                      ? Text('${s["candle_time"]} — Error: ${s["error"]}',
+                          style: const TextStyle(color: Colors.redAccent, fontSize: 11))
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(children: [
+                              Text(s['candle_time'] ?? '', style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                              const SizedBox(width: 8),
+                              Text('Close: ${(s['close'] as num?)?.toStringAsFixed(2) ?? ''}',
+                                  style: const TextStyle(color: Colors.white54, fontSize: 11)),
+                              const SizedBox(width: 12),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: color.withOpacity(0.15),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(sigStr,
+                                    style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.bold)),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(s['strategy'] ?? '', style: const TextStyle(color: Colors.white54, fontSize: 10)),
+                              const SizedBox(width: 8),
+                              Text('Conf: ${((s['confidence'] ?? 0) * 100).toStringAsFixed(0)}%',
+                                  style: const TextStyle(color: Colors.white38, fontSize: 10)),
+                            ]),
+                            if (s['entry'] != null || s['target'] != null || s['stop_loss'] != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(
+                                  'Entry: ${s['entry'] ?? '-'} → Target: ${s['target'] ?? '-'} | SL: ${s['stop_loss'] ?? '-'} | R:R ${s['risk_reward'] ?? '-'}',
+                                  style: const TextStyle(color: Colors.white38, fontSize: 10),
+                                ),
+                              ),
+                            if ((s['reasoning'] ?? '').isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 3),
+                                child: Text(s['reasoning'],
+                                    style: const TextStyle(color: Colors.white30, fontSize: 10),
+                                    maxLines: 2, overflow: TextOverflow.ellipsis),
+                              ),
+                          ],
+                        ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
     );
   }
 

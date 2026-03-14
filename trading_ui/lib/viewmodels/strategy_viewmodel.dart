@@ -22,6 +22,8 @@ class StrategyViewModel extends ChangeNotifier {
   String               _statusMsg    = '';
   bool                 _loading      = false;
   bool                 _liveActive   = false;
+  bool                 _analysing    = false;
+  List<Map<String, dynamic>> _llmSignals = [];
 
   StreamSubscription?  _candleSub;
   StreamSubscription?  _ltpSub;
@@ -40,6 +42,8 @@ class StrategyViewModel extends ChangeNotifier {
   String            get statusMsg    => _statusMsg;
   bool              get loading      => _loading;
   bool              get liveActive   => _liveActive;
+  bool              get analysing    => _analysing;
+  List<Map<String, dynamic>> get llmSignals => _llmSignals;
 
   StrategyViewModel(this._api, this._ws);
 
@@ -56,6 +60,7 @@ class StrategyViewModel extends ChangeNotifier {
   Future<void> loadCandles() async {
     _loading = true;
     _statusMsg = 'Loading candles...';
+    _llmSignals = [];
     notifyListeners();
     try {
       final dateStr = _selectedDate != null
@@ -81,6 +86,32 @@ class StrategyViewModel extends ChangeNotifier {
       _statusMsg = 'Error: $e';
     }
     _loading = false;
+    notifyListeners();
+  }
+
+  // ── LLM Analysis ──────────────────────────────────────────────────────────
+
+  Future<void> analyseWithLLM({List<int>? candleIndices}) async {
+    _analysing = true;
+    _statusMsg = 'Analysing with Ollama LLM...';
+    notifyListeners();
+    try {
+      final dateStr = _selectedDate != null
+          ? '${_selectedDate!.year}-${_selectedDate!.month.toString().padLeft(2, '0')}-${_selectedDate!.day.toString().padLeft(2, '0')}'
+          : null;
+      final data = await _api.analyseWithLLM(_symbol,
+          exchange: _exchange, interval: _interval, date: dateStr,
+          candleIndices: candleIndices);
+      _llmSignals = (data['llm_signals'] as List)
+          .map((s) => Map<String, dynamic>.from(s as Map))
+          .toList();
+      final count = data['analysed_count'] ?? _llmSignals.length;
+      _statusMsg = 'LLM analysed $count candle(s) — ${_llmSignals.where((s) => s['llm_signal'] == 'BUY').length} BUY, '
+          '${_llmSignals.where((s) => s['llm_signal'] == 'SELL').length} SELL';
+    } catch (e) {
+      _statusMsg = 'LLM Error: $e';
+    }
+    _analysing = false;
     notifyListeners();
   }
 

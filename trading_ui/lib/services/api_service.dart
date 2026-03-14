@@ -98,6 +98,38 @@ class ApiService {
     return _parse(r);
   }
 
+  Future<Map<String, dynamic>> analyseWithLLM(String symbol,
+      {String exchange = 'NFO', int interval = 15, String? date,
+       List<int>? candleIndices}) async {
+    final body = <String, dynamic>{
+      'exchange': exchange, 'interval': interval,
+    };
+    if (date != null) body['date'] = date;
+    if (candleIndices != null) body['candle_indices'] = candleIndices;
+    final r = await http.post(Uri.parse('$_base/candles/$symbol/analyse'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(body))
+        .timeout(const Duration(seconds: 600));
+    return _parse(r);
+  }
+
+  Future<Map<String, dynamic>> fineTuneModel({String? baseModel, String? modelName}) async {
+    final body = <String, dynamic>{};
+    if (baseModel != null) body['base_model'] = baseModel;
+    if (modelName != null) body['model_name'] = modelName;
+    final r = await http.post(Uri.parse('$_base/model/fine-tune'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(body))
+        .timeout(const Duration(seconds: 600));
+    return _parse(r);
+  }
+
+  Future<Map<String, dynamic>> fineTunePreview() async {
+    final r = await http.get(Uri.parse('$_base/model/fine-tune/preview'))
+        .timeout(const Duration(seconds: 10));
+    return _parse(r);
+  }
+
   // ── Price Action ────────────────────────────────────────────────────────────
 
   Future<Map<String, dynamic>> getPriceAction(String symbol,

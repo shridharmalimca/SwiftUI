@@ -412,6 +412,124 @@ def _price_flow(c: dict, prev_candles: list) -> str:
     return "—"
 
 
+def _strong_signal(c: dict, prev: dict = None, lv = None) -> tuple:
+    """Combine all factors into a 0-100 score and final signal label.
+    Returns (score, label) e.g. (85, "STRONG SELL 85")."""
+    buy_pts = 0
+    sell_pts = 0
+    bp = c.get("buy_pressure", 50)
+    sp = c.get("sell_pressure", 50)
+    flow = c.get("flow", "—")
+    trend = c.get("trend", "—")
+    zone = c.get("zone", "")
+    strat = c.get("strategy", "")
+    vol_sig = c.get("vol_signal", "")
+    sig = c.get("signal", "")
+    close = c.get("close", 0)
+    high = c.get("high", 0)
+    low = c.get("low", 0)
+
+    # 1. Buy/Sell pressure (max 30)
+    if bp >= 70: buy_pts += 20
+    elif bp >= 50: buy_pts += 10
+    if sp >= 70: sell_pts += 20
+    elif sp >= 50: sell_pts += 10
+    if bp <= 30: sell_pts += 10  # weak buyers confirm sell
+    if sp <= 30: buy_pts += 10  # weak sellers confirm buy
+
+    # 2. Volume side + strength (max 20)
+    if "▲▲" in vol_sig:
+        if "BUY" in vol_sig: buy_pts += 20
+        elif "SELL" in vol_sig: sell_pts += 20
+    elif "▲" in vol_sig:
+        if "BUY" in vol_sig: buy_pts += 15
+        elif "SELL" in vol_sig: sell_pts += 15
+    elif "LOW" in vol_sig:
+        pass  # no points — low conviction
+    else:
+        if "BUY" in vol_sig: buy_pts += 5
+        elif "SELL" in vol_sig: sell_pts += 5
+
+    # 3. Flow (max 15)
+    if "CONT ↑" in flow: buy_pts += 15
+    elif "CONT ↓" in flow: sell_pts += 15
+    elif "REV ↑" in flow: buy_pts += 15
+    elif "REV ↓" in flow: sell_pts += 15
+    elif "PULL ↑" in flow: buy_pts -= 5  # pullback against sell
+    elif "PULL ↓" in flow: sell_pts -= 5
+    elif "INSIDE" in flow:
+        pass  # neutral
+
+    # 4. Trend (max 10)
+    if trend == "UP": buy_pts += 10
+    elif trend == "DOWN": sell_pts += 10
+
+    # 5. Zone position (max 15)
+    sell_zones = {"BELOW_S7", "S7_S6", "S6_S5", "S5_S4", "S4_S3"}
+    buy_zones = {"ABOVE_H7", "H6_H7", "H5_H6", "H4_H5", "H3_H4"}
+    if zone in sell_zones: sell_pts += 15
+    elif zone in buy_zones: buy_pts += 15
+    elif zone == "CENTRAL":
+        buy_pts += 3
+        sell_pts += 3
+
+    # 6. Strategy type (max 10)
+    if strat == "BREAKOUT":
+        if sig == "BUY": buy_pts += 10
+        elif sig == "SELL": sell_pts += 10
+    elif strat == "REVERSAL":
+        if sig == "BUY": buy_pts += 5
+        elif sig == "SELL": sell_pts += 5
+
+    # 7. S/R flip detection (max 15)
+    if prev and lv:
+        prev_close = prev.get("close", 0)
+        # S3 flip: prev was above S3, now below, candle retests S3 from below
+        if prev_close < lv.s3 and high >= lv.s3 * 0.999 and close < lv.s3:
+            sell_pts += 15  # S3 acting as resistance
+        # H3 flip: prev was above H3, now price retests from above
+        if prev_close > lv.h3 and low <= lv.h3 * 1.001 and close > lv.h3:
+            buy_pts += 15  # H3 acting as support
+        # S4 flip
+        if prev_close < lv.s4 and high >= lv.s4 * 0.999 and close < lv.s4:
+            sell_pts += 10
+        # H4 flip
+        if prev_close > lv.h4 and low <= lv.h4 * 1.001 and close > lv.h4:
+            buy_pts += 10
+
+    # 8. Level break quality (max 15)
+    if lv:
+        close_to_level = False
+        for lvl in [lv.s3, lv.s4, lv.h3, lv.h4]:
+            if lvl > 0 and abs(close - lvl) / lvl < 0.001:
+                close_to_level = True
+                break
+        if close_to_level:
+            # Close very near level — weak break
+            if sig == "BUY": buy_pts -= 5
+            elif sig == "SELL": sell_pts -= 5
+        # Multi-level break bonus
+        if close < lv.s4:
+            sell_pts += 10  # broke through S3 AND S4
+        elif close > lv.h4:
+            buy_pts += 10
+
+    # Normalize to 0-100
+    max_possible = 130
+    buy_score = max(0, min(100, round(buy_pts / max_possible * 100)))
+    sell_score = max(0, min(100, round(sell_pts / max_possible * 100)))
+
+    if buy_score >= 60 and buy_score > sell_score:
+        label = "STRONG BUY" if buy_score >= 80 else "BUY"
+        return buy_score, "%s %d" % (label, buy_score)
+    elif sell_score >= 60 and sell_score > buy_score:
+        label = "STRONG SELL" if sell_score >= 80 else "SELL"
+        return sell_score, "%s %d" % (label, sell_score)
+    else:
+        score = max(buy_score, sell_score)
+        return score, "WEAK %d" % score
+
+
 def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels,
                    prev_candles: list = None, avg_vol: float = 0) -> dict:
     close = c.get("close", 0)
@@ -545,6 +663,13 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
                     c["trend"] = "DOWN"
                 else:
                     c["trend"] = "FLAT"
+
+        # Compute strong signal (needs all fields including trend)
+        for i, c in enumerate(candles):
+            prev_c = candles[i - 1] if i > 0 else None
+            score, label = _strong_signal(c, prev=prev_c, lv=lv)
+            c["strong_score"] = score
+            c["strong_signal"] = label
 
         return {"symbol": sym, "interval": interval, "date": date_str, "candles": candles, "levels": lv.as_dict()}
     except Exception as e:
@@ -1110,7 +1235,11 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     avg_vol = state["total_vol"] / (n + 1) if n >= 0 else 0
                     prev = state["closed_candles"][-1:] if state["closed_candles"] else None
                     enriched = _enrich_candle(candle, lv, prev_candles=prev, avg_vol=avg_vol)
-                    state["closed_candles"].append(candle)
+                    prev_enriched = state["closed_candles"][-1] if state["closed_candles"] else None
+                    score, label = _strong_signal(enriched, prev=prev_enriched, lv=lv)
+                    enriched["strong_score"] = score
+                    enriched["strong_signal"] = label
+                    state["closed_candles"].append(enriched)
                     candle_event = {"type": "candle_close", "candle": enriched}
                     asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(candle_event)), loop)
 

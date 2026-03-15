@@ -991,96 +991,6 @@ def _strong_signal(c: dict, prev: dict = None, lv = None) -> tuple:
             return score, "WEAK — %d" % score
 
 
-def _trade_action(candles: list) -> None:
-    """Compute trade_action for each candle based on streak position and confidence rules."""
-    if not candles:
-        return
-    # Determine direction for each candle
-    for c in candles:
-        sig = c.get("strong_signal", "")
-        if "BUY" in sig:
-            c["_dir"] = "BUY"
-        elif "SELL" in sig:
-            c["_dir"] = "SELL"
-        else:
-            c["_dir"] = "NEUTRAL"
-
-    # Build streaks and assign trade_action
-    streak_start = 0
-    for i in range(len(candles)):
-        d = candles[i]["_dir"]
-        opp = "SELL" if d == "BUY" else "BUY"
-        if i == 0:
-            streak_start = 0
-        elif d != candles[i - 1]["_dir"]:
-            streak_start = i
-        streak_pos = i - streak_start + 1  # 1-based position
-        # Compute prev streak length (how many consecutive same-dir before flip)
-        prev_streak_len = 0
-        if streak_pos == 1 and i > 0:
-            j = i - 1
-            pd = candles[j]["_dir"]
-            while j >= 0 and candles[j]["_dir"] == pd:
-                prev_streak_len += 1
-                j -= 1
-
-        is_flip = streak_pos == 1 and i > 0
-        score = candles[i].get("strong_score", 0)
-        ls = candles[i].get("level_signal", "")
-
-        if d == "NEUTRAL":
-            candles[i]["trade_action"] = "SKIP"
-            continue
-
-        # Determine L.Signal direction
-        ls_dir = ""
-        if ls:
-            if "SELL" in ls or "Sell Rej" in ls or "Breakdown" in ls:
-                ls_dir = "SELL"
-            elif "BUY" in ls or "Buy Rej" in ls or "Breakout" in ls:
-                ls_dir = "BUY"
-
-        if not is_flip:
-            # Continuation candle
-            if streak_pos >= 3:
-                candles[i]["trade_action"] = "ENTER %s" % opp
-            elif score >= 60:
-                candles[i]["trade_action"] = "HOLD %s" % d
-            else:
-                candles[i]["trade_action"] = "HOLD %s" % d
-        else:
-            # Flip candle — apply early reversal rules
-            has_rejfail = "Rej Fail" in ls
-            ls_agrees = ls_dir == d
-            ls_disagrees = ls_dir != "" and ls_dir != d
-            has_break = ("Breakout" in ls or "Breakdown" in ls) and "False" not in ls
-
-            if has_rejfail:
-                candles[i]["trade_action"] = "ENTER %s" % d
-            elif score >= 60 and ls_agrees:
-                candles[i]["trade_action"] = "ENTER %s" % d
-            elif score >= 60 and not ls:
-                candles[i]["trade_action"] = "ENTER %s" % d
-            elif score >= 45 and ls_disagrees:
-                candles[i]["trade_action"] = "ENTER %s" % d
-            elif score >= 60:
-                candles[i]["trade_action"] = "ENTER %s" % d
-            elif has_break:
-                candles[i]["trade_action"] = "SKIP"
-            elif score < 45 and ls_agrees:
-                candles[i]["trade_action"] = "SKIP"
-            elif prev_streak_len == 2 and score >= 40:
-                candles[i]["trade_action"] = "ENTER %s" % d
-            elif score < 45:
-                candles[i]["trade_action"] = "SKIP"
-            else:
-                candles[i]["trade_action"] = "WAIT"
-
-    # Clean up temp field
-    for c in candles:
-        c.pop("_dir", None)
-
-
 def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels,
                    prev_candles: list = None, avg_vol: float = 0) -> dict:
     close = c.get("close", 0)
@@ -1430,9 +1340,6 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             score, label = _strong_signal(c, prev=prev_c, lv=lv)
             c["strong_score"] = score
             c["strong_signal"] = label
-
-        # Compute trade action (needs strong_signal + level_signal)
-        _trade_action(candles)
 
         return {"symbol": sym, "interval": interval, "date": date_str, "candles": candles, "levels": lv.as_dict()}
     except Exception as e:
@@ -2188,68 +2095,6 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     score, label = _strong_signal(enriched, prev=prev_enriched, lv=lv)
                     enriched["strong_score"] = score
                     enriched["strong_signal"] = label
-                    # Trade action for WS candle
-                    sig = enriched.get("strong_signal", "")
-                    if "BUY" in sig:
-                        cur_dir = "BUY"
-                    elif "SELL" in sig:
-                        cur_dir = "SELL"
-                    else:
-                        cur_dir = "NEUTRAL"
-                    ws_opp = "SELL" if cur_dir == "BUY" else "BUY"
-                    if "ws_streak_dir" not in state:
-                        state["ws_streak_dir"] = ""
-                        state["ws_streak_pos"] = 0
-                        state["ws_prev_streak_len"] = 0
-                    if cur_dir != state["ws_streak_dir"]:
-                        state["ws_prev_streak_len"] = state["ws_streak_pos"]
-                        state["ws_streak_dir"] = cur_dir
-                        state["ws_streak_pos"] = 1
-                    else:
-                        state["ws_streak_pos"] += 1
-                    ws_sp = state["ws_streak_pos"]
-                    ws_is_flip = ws_sp == 1 and state["ws_prev_streak_len"] > 0
-                    ws_score = enriched.get("strong_score", 0)
-                    ws_ls = enriched.get("level_signal", "")
-                    ws_ls_dir = ""
-                    if ws_ls:
-                        if "SELL" in ws_ls or "Sell Rej" in ws_ls or "Breakdown" in ws_ls:
-                            ws_ls_dir = "SELL"
-                        elif "BUY" in ws_ls or "Buy Rej" in ws_ls or "Breakout" in ws_ls:
-                            ws_ls_dir = "BUY"
-                    if cur_dir == "NEUTRAL":
-                        enriched["trade_action"] = "SKIP"
-                    elif not ws_is_flip:
-                        if ws_sp >= 3:
-                            enriched["trade_action"] = "ENTER %s" % ws_opp
-                        else:
-                            enriched["trade_action"] = "HOLD %s" % cur_dir
-                    else:
-                        has_rejfail = "Rej Fail" in ws_ls
-                        ls_agrees = ws_ls_dir == cur_dir
-                        ls_disagrees = ws_ls_dir != "" and ws_ls_dir != cur_dir
-                        has_break = ("Breakout" in ws_ls or "Breakdown" in ws_ls) and "False" not in ws_ls
-                        psl = state["ws_prev_streak_len"]
-                        if has_rejfail:
-                            enriched["trade_action"] = "ENTER %s" % cur_dir
-                        elif ws_score >= 60 and ls_agrees:
-                            enriched["trade_action"] = "ENTER %s" % cur_dir
-                        elif ws_score >= 60 and not ws_ls:
-                            enriched["trade_action"] = "ENTER %s" % cur_dir
-                        elif ws_score >= 45 and ls_disagrees:
-                            enriched["trade_action"] = "ENTER %s" % cur_dir
-                        elif ws_score >= 60:
-                            enriched["trade_action"] = "ENTER %s" % cur_dir
-                        elif has_break:
-                            enriched["trade_action"] = "SKIP"
-                        elif ws_score < 45 and ls_agrees:
-                            enriched["trade_action"] = "SKIP"
-                        elif psl == 2 and ws_score >= 40:
-                            enriched["trade_action"] = "ENTER %s" % cur_dir
-                        elif ws_score < 45:
-                            enriched["trade_action"] = "SKIP"
-                        else:
-                            enriched["trade_action"] = "WAIT"
                     state["closed_candles"].append(enriched)
                     candle_event = {"type": "candle_close", "candle": enriched}
                     asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(candle_event)), loop)

@@ -182,8 +182,8 @@ class StrategyViewModel extends ChangeNotifier {
     required int strikeCe,
     required int strikePe,
     int lots = 1,
-    double tpPct = 50,
-    double slPct = 30,
+    double tpPct = 20,
+    double slPct = 20,
     int otmLevel = 3,
   }) async {
     _loading = true;
@@ -293,28 +293,7 @@ class StrategyViewModel extends ChangeNotifier {
       if (wantType != null && openType == wantType) {
         // Same direction already open — skip
       } else if (wantType != null) {
-        // Close opposite trade if open
-        if (openTrade != null && openType != wantType) {
-          final isProxy = (openTrade['symbol'] as String).contains('proxy');
-          final isCall = openType == 'CE';
-          double exitPrice;
-          if (isProxy) {
-            exitPrice = (sc['close'] as num?)?.toDouble() ?? 0.0;
-          } else {
-            exitPrice = (isCall ? (sc['ce_open'] as num?) : (sc['pe_open'] as num?))?.toDouble() ?? 0.0;
-            if (exitPrice == 0) exitPrice = (sc['close'] as num?)?.toDouble() ?? 0.0;
-          }
-          final entry = (openTrade['entry_price'] as num).toDouble();
-          openTrade['exit_price'] = exitPrice;
-          openTrade['current_price'] = exitPrice;
-          openTrade['pnl'] = ((entry - exitPrice) * 100).round() / 100.0;
-          openTrade['pnl_total'] = ((entry - exitPrice) * (openTrade['qty'] as int) * 100).round() / 100.0;
-          openTrade['status'] = 'CLOSED';
-          openTrade['exit_time'] = sc['time'];
-          openTrade['exit_reason'] = 'REVERSAL';
-        }
-
-        // Open new trade
+        // Open new trade (opposite open trade stays — user closes manually)
         if (wantType == 'CE') {
           final cePrice = (sc['ce_open'] as num?)?.toDouble() ?? 0.0;
           final entryPrice = cePrice > 0 ? cePrice : (sc['close'] as num?)?.toDouble() ?? 0.0;
@@ -405,6 +384,25 @@ class StrategyViewModel extends ChangeNotifier {
     } catch (_) {
       // Margin fetch is best-effort
     }
+  }
+
+  void closeTrade(int index) {
+    if (index < 0 || index >= _stepTrades.length) return;
+    final t = _stepTrades[index];
+    if (t['status'] != 'OPEN') return;
+    final curPrice = (t['current_price'] as num).toDouble();
+    final entry = (t['entry_price'] as num).toDouble();
+    t['exit_price'] = curPrice;
+    t['pnl'] = ((entry - curPrice) * 100).round() / 100.0;
+    t['pnl_total'] = ((entry - curPrice) * (t['qty'] as int) * 100).round() / 100.0;
+    t['status'] = 'CLOSED';
+    t['exit_reason'] = 'MANUAL';
+    // Recompute total P&L
+    _stepTotalPnl = 0;
+    for (final tr in _stepTrades) {
+      _stepTotalPnl += (tr['pnl_total'] as num?)?.toDouble() ?? 0.0;
+    }
+    notifyListeners();
   }
 
   void resetStepper() {

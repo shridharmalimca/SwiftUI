@@ -1115,7 +1115,9 @@ class _StrategyViewState extends State<StrategyView> {
                     DataColumn(label: Text('Status')),
                     DataColumn(label: Text('Exit')),
                   ],
-                  rows: vm.stepTrades.reversed.map((t) {
+                  rows: vm.stepTrades.asMap().entries.toList().reversed.map((entry) {
+                    final idx = entry.key;
+                    final t = entry.value;
                     final pnl = (t['pnl'] as num?)?.toDouble() ?? 0.0;
                     final pnlTotal = (t['pnl_total'] as num?)?.toDouble() ?? 0.0;
                     final margin = (t['margin'] as num?)?.toDouble() ?? 0.0;
@@ -1139,7 +1141,20 @@ class _StrategyViewState extends State<StrategyView> {
                       DataCell(Text(margin > 0 ? '₹${margin.toStringAsFixed(0)}' : '—', style: const TextStyle(color: Colors.amber, fontSize: 11))),
                       DataCell(Text('${pnl >= 0 ? "+" : ""}${pnl.toStringAsFixed(1)}', style: TextStyle(color: pnlColor, fontSize: 11, fontWeight: FontWeight.w600))),
                       DataCell(Text('${pnlTotal >= 0 ? "+" : ""}₹${pnlTotal.toStringAsFixed(0)}', style: TextStyle(color: pnlColor, fontSize: 11, fontWeight: FontWeight.bold))),
-                      DataCell(Text(isOpen ? 'OPEN' : 'CLOSED', style: TextStyle(color: isOpen ? Colors.orange : Colors.white54, fontSize: 11))),
+                      DataCell(isOpen
+                        ? InkWell(
+                            onTap: () => vm.closeTrade(idx),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: Colors.redAccent.withOpacity(0.15),
+                                borderRadius: BorderRadius.circular(3),
+                                border: Border.all(color: Colors.redAccent.withOpacity(0.4)),
+                              ),
+                              child: const Text('✕ Close', style: TextStyle(color: Colors.redAccent, fontSize: 10, fontWeight: FontWeight.bold)),
+                            ),
+                          )
+                        : Text('CLOSED', style: const TextStyle(color: Colors.white54, fontSize: 11))),
                       DataCell(Text(t['exit_reason'] ?? '—', style: const TextStyle(color: Colors.white54, fontSize: 11))),
                     ]);
                   }).toList(),

@@ -14,8 +14,8 @@ class TradeViewModel extends ChangeNotifier {
   String _selectedExpiry = '';
   int _otmLevel = 3;
   int _lots = 1;
-  double _tpPct = 50.0;
-  double _slPct = 30.0;
+  double _tpPct = 20.0;
+  double _slPct = 20.0;
 
   // Strikes
   List<StrikeInfo> _ceStrikes = [];

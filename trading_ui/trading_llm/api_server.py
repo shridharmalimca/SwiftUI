@@ -1145,51 +1145,52 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             else:
                 line1 = "—"
                 c["mid_pct"] = 0.0
-            # Line 2: position between surrounding levels relative to midpoint
+            # Line 2: position relative to midpoint (0 = midpoint, + = above, - = below)
             if below and above and below[0] != above[0]:
                 rng = above[1] - below[1]
                 if rng > 0:
                     between_pct = (cl - below[1]) / rng * 100
-                    if between_pct >= 50:
-                        line2 = "Mid %s-%s ↑%.0f%%" % (below[0], above[0], between_pct)
+                    mid_from_center = round(between_pct - 50, 0)  # 0 = midpoint
+                    if mid_from_center >= 0:
+                        line2 = "Mid %s-%s +%.0f" % (below[0], above[0], mid_from_center)
                     else:
-                        line2 = "Mid %s-%s ↓%.0f%%" % (below[0], above[0], between_pct)
-                    c["mid_between"] = round(between_pct, 0)
+                        line2 = "Mid %s-%s %.0f" % (below[0], above[0], mid_from_center)
+                    c["mid_between"] = mid_from_center
                 else:
                     line2 = ""
-                    c["mid_between"] = 50.0
+                    c["mid_between"] = 0.0
             else:
                 line2 = ""
                 c["mid_between"] = 0.0
             c["mid_label"] = (line1 + "\n" + line2).strip() if line2 else line1
 
             # Mid% Buy/Sell signal
-            # Sell: price very near level (|dist| <= 0.10) + near top of band (btwn >= 80)
-            # Buy:  price very near level (|dist| <= 0.10) + near bottom of band (btwn <= 20)
-            # Condition 2: continuation with volume + candle direction
+            # mid_between: 0 = midpoint, + = above midpoint, - = below midpoint
+            # Sell: dist < 0 AND mid < 0 (price below level AND below midpoint = continuous sell)
+            #   OR: near level (|dist| <= 0.20) AND mid > 0 (at level, above midpoint = rejection sell)
+            #   OR: midpoint rejection (approaching mid from below, fell back)
+            # Buy: dist > 0 AND mid > 0 (price above level AND above midpoint = continuous buy)
+            #   OR: near level (|dist| <= 0.20) AND mid < 0 (at level, below midpoint = rejection buy)
+            #   OR: midpoint rejection (approaching mid from above, bounced back)
             mid_sig = ""
             dist = c.get("mid_pct", 0)
-            btwn = c.get("mid_between", 50)
-            vol = c.get("vol_signal", "—")
-            vol_ok = vol not in ("—", "Low Vol")
+            mid = c.get("mid_between", 0)
+            prev_mid = candles[i - 1].get("mid_between", 0) if i > 0 else 0
             candle_down = cl < c.get("open", cl)
             candle_up = cl > c.get("open", cl)
-            near_level = abs(dist) <= 0.20
-            # Previous candle's mid_between for midpoint rejection detection
-            prev_btwn = candles[i - 1].get("mid_between", 50) if i > 0 else 50
-            if btwn >= 80 and near_level:
+            # Sell conditions
+            if dist < 0 and mid < 0:
                 mid_sig = "🔴 SELL"
-            elif btwn < 25 and vol_ok and candle_down:
+            elif abs(dist) <= 0.20 and mid > 0 and candle_down:
                 mid_sig = "🔴 SELL"
-            # Midpoint rejection sell: price approached midpoint from below but fell back
-            elif btwn < 40 and prev_btwn > btwn and candle_down and dist > 0:
+            elif mid < 0 and prev_mid > mid and candle_down:
                 mid_sig = "🔴 SELL"
-            elif btwn <= 20 and near_level:
+            # Buy conditions
+            elif dist > 0 and mid > 0:
                 mid_sig = "🟢 BUY"
-            elif btwn > 75 and vol_ok and candle_up:
+            elif abs(dist) <= 0.20 and mid < 0 and candle_up:
                 mid_sig = "🟢 BUY"
-            # Midpoint rejection buy: price approached midpoint from above but bounced back
-            elif btwn > 60 and prev_btwn < btwn and candle_up and dist < 0:
+            elif mid > 0 and prev_mid < mid and candle_up:
                 mid_sig = "🟢 BUY"
             if mid_sig:
                 c["mid_label"] = c["mid_label"] + "\n" + mid_sig
@@ -2064,37 +2065,35 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                         ws_rng = ws_above[1] - ws_below[1]
                         if ws_rng > 0:
                             ws_bp = (cl_ws - ws_below[1]) / ws_rng * 100
-                            if ws_bp >= 50:
-                                ws_line2 = "Mid %s-%s ↑%.0f%%" % (ws_below[0], ws_above[0], ws_bp)
+                            ws_mid_c = round(ws_bp - 50, 0)
+                            if ws_mid_c >= 0:
+                                ws_line2 = "Mid %s-%s +%.0f" % (ws_below[0], ws_above[0], ws_mid_c)
                             else:
-                                ws_line2 = "Mid %s-%s ↓%.0f%%" % (ws_below[0], ws_above[0], ws_bp)
-                            enriched["mid_between"] = round(ws_bp, 0)
+                                ws_line2 = "Mid %s-%s %.0f" % (ws_below[0], ws_above[0], ws_mid_c)
+                            enriched["mid_between"] = ws_mid_c
                         else:
-                            enriched["mid_between"] = 50.0
+                            enriched["mid_between"] = 0.0
                     else:
                         enriched["mid_between"] = 0.0
                     enriched["mid_label"] = (ws_line1 + "\n" + ws_line2).strip() if ws_line2 else ws_line1
                     # Mid% Buy/Sell signal for WS
                     ws_dist = enriched.get("mid_pct", 0)
-                    ws_btwn = enriched.get("mid_between", 50)
-                    ws_vol = enriched.get("vol_signal", "—")
-                    ws_vol_ok = ws_vol not in ("—", "Low Vol")
+                    ws_mid = enriched.get("mid_between", 0)
+                    ws_prev_mid = all_closed[-1].get("mid_between", 0) if all_closed else 0
                     ws_mid_sig = ""
                     ws_candle_down = cl_ws < enriched.get("open", cl_ws)
                     ws_candle_up = cl_ws > enriched.get("open", cl_ws)
-                    ws_near = abs(ws_dist) <= 0.20
-                    ws_prev_btwn = all_closed[-1].get("mid_between", 50) if all_closed else 50
-                    if ws_btwn >= 80 and ws_near:
+                    if ws_dist < 0 and ws_mid < 0:
                         ws_mid_sig = "🔴 SELL"
-                    elif ws_btwn < 25 and ws_vol_ok and ws_candle_down:
+                    elif abs(ws_dist) <= 0.20 and ws_mid > 0 and ws_candle_down:
                         ws_mid_sig = "🔴 SELL"
-                    elif ws_btwn < 40 and ws_prev_btwn > ws_btwn and ws_candle_down and ws_dist > 0:
+                    elif ws_mid < 0 and ws_prev_mid > ws_mid and ws_candle_down:
                         ws_mid_sig = "🔴 SELL"
-                    elif ws_btwn <= 20 and ws_near:
+                    elif ws_dist > 0 and ws_mid > 0:
                         ws_mid_sig = "🟢 BUY"
-                    elif ws_btwn > 75 and ws_vol_ok and ws_candle_up:
+                    elif abs(ws_dist) <= 0.20 and ws_mid < 0 and ws_candle_up:
                         ws_mid_sig = "🟢 BUY"
-                    elif ws_btwn > 60 and ws_prev_btwn < ws_btwn and ws_candle_up and ws_dist < 0:
+                    elif ws_mid > 0 and ws_prev_mid < ws_mid and ws_candle_up:
                         ws_mid_sig = "🟢 BUY"
                     if ws_mid_sig:
                         enriched["mid_label"] = enriched["mid_label"] + "\n" + ws_mid_sig

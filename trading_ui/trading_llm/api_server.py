@@ -1045,7 +1045,13 @@ def _trade_action(candle: dict) -> str:
     if "Breakout" in ls and "False" not in ls and score > 36:
         return "BUY"
 
-    # 8. Weak signals below 35 → HOLD
+    # 8. Weak Buy/Sell > 50 → follow direction
+    if is_weak and sig_dir == "SELL" and score > 50:
+        return "SELL"
+    if is_weak and sig_dir == "BUY" and score > 50:
+        return "BUY"
+
+    # 9. Weak signals below 35 → HOLD
     if score < 35 and is_weak:
         return "HOLD"
 

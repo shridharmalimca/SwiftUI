@@ -268,7 +268,8 @@ class StrategyViewModel extends ChangeNotifier {
         t['max_profit_pct'] = maxProfit;
         if (maxProfit >= 8) {
           final steps = ((maxProfit - 8) / 2).floor();
-          final trailPct = 3.0 + (steps < 0 ? 0 : steps) * 2.0;
+          var trailPct = 3.0 + (steps < 0 ? 0 : steps) * 2.0;
+          if (trailPct > 7.0) trailPct = 7.0;
           final trailSl = (entry * (1 - trailPct / 100) * 100).round() / 100.0;
           if (trailSl < sl) {
             t['sl_price'] = trailSl;

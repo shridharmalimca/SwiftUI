@@ -1353,11 +1353,14 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
                         continue
 
             # Rejection within same band
-            # Two checks: (1) close in top/bottom 30%, (2) wick touched level but close pulled away
-            # Confirmation: Buy Rej requires close > prev close; Sell Rej requires close < prev close
+            # Confirmation: current candle must engulf previous candle body
+            # Buy Rej: close > prev body top; Sell Rej: close < prev body bottom
             hi = c.get("high", cl)
             lo = c.get("low", cl)
             prev_cl = prev.get("close", cl)
+            prev_opn = prev.get("open", prev_cl)
+            prev_body_top = max(prev_opn, prev_cl)
+            prev_body_bot = min(prev_opn, prev_cl)
             threshold = cl * 0.0007  # 0.07% — same as level proximity
             if cur_below and cur_above and cur_below[0] != cur_above[0]:
                 rng = cur_above[1] - cur_below[1]
@@ -1365,11 +1368,11 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
                     band_pct = (cl - cur_below[1]) / rng * 100
                     wick_touched_upper = abs(hi - cur_above[1]) <= threshold
                     wick_touched_lower = abs(lo - cur_below[1]) <= threshold
-                    # Sell rejection: confirmed by close < prev close
-                    if cur_bearish and cl < prev_cl and (wick_touched_upper or (was_rising and band_pct >= 70)):
+                    # Sell rejection: engulfs prev body (close < prev body bottom)
+                    if cur_bearish and cl < prev_body_bot and (wick_touched_upper or (was_rising and band_pct >= 70)):
                         c["level_signal"] = "🔴 Sell Rej %s" % cur_above[0]
-                    # Buy rejection: confirmed by close > prev close
-                    elif cur_bullish and cl > prev_cl and (wick_touched_lower or (was_falling and band_pct <= 30)):
+                    # Buy rejection: engulfs prev body (close > prev body top)
+                    elif cur_bullish and cl > prev_body_top and (wick_touched_lower or (was_falling and band_pct <= 30)):
                         c["level_signal"] = "🟢 Buy Rej %s" % cur_below[0]
 
         for i, c in enumerate(candles):
@@ -2148,13 +2151,16 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                             ws_lo = enriched.get("low", cl_ws)
                             ws_thr = cl_ws * 0.0007
                             ws_prev_cl = prev_enriched.get("close", cl_ws) if prev_enriched else cl_ws
+                            ws_prev_opn = prev_enriched.get("open", ws_prev_cl) if prev_enriched else cl_ws
+                            ws_prev_body_top = max(ws_prev_opn, ws_prev_cl)
+                            ws_prev_body_bot = min(ws_prev_opn, ws_prev_cl)
                             if ws_rng > 0:
                                 ws_bp = (cl_ws - ws_cur_below[1]) / ws_rng * 100
                                 ws_wick_upper = abs(ws_hi - ws_cur_above[1]) <= ws_thr
                                 ws_wick_lower = abs(ws_lo - ws_cur_below[1]) <= ws_thr
-                                if ws_cur_bear and cl_ws < ws_prev_cl and (ws_wick_upper or (ws_was_rising and ws_bp >= 70)):
+                                if ws_cur_bear and cl_ws < ws_prev_body_bot and (ws_wick_upper or (ws_was_rising and ws_bp >= 70)):
                                     enriched["level_signal"] = "🔴 Sell Rej %s" % ws_cur_above[0]
-                                elif ws_cur_bull and cl_ws > ws_prev_cl and (ws_wick_lower or (ws_was_falling and ws_bp <= 30)):
+                                elif ws_cur_bull and cl_ws > ws_prev_body_top and (ws_wick_lower or (ws_was_falling and ws_bp <= 30)):
                                     enriched["level_signal"] = "🟢 Buy Rej %s" % ws_cur_below[0]
                     # Strong signal after level_signal is computed
                     score, label = _strong_signal(enriched, prev=prev_enriched, lv=lv)

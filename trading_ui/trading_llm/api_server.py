@@ -1140,6 +1140,67 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
                 c["mid_pct"] = 0.0
                 c["mid_label"] = "—"
 
+        # Midpoint reversal detection
+        # Track approach direction and flag reversals at midpoint zone
+        for i, c in enumerate(candles):
+            c["mid_rev"] = ""
+            if i < 1:
+                continue
+            prev = candles[i - 1]
+            cl = c.get("close", 0)
+            opn = c.get("open", 0)
+            prev_cl = prev.get("close", 0)
+            prev_opn = prev.get("open", 0)
+            pct = c.get("mid_pct", -1)
+
+            if pct < 0:
+                continue
+
+            # Find which levels current candle is between
+            below = above = None
+            for name, val in sorted_lvls:
+                if val <= cl:
+                    below = (name, val)
+                if val >= cl and above is None:
+                    above = (name, val)
+            if not below or not above or below[0] == above[0]:
+                continue
+
+            in_mid_zone = 35 <= pct <= 65
+            if not in_mid_zone:
+                continue
+
+            # Approach direction: use previous candle(s) body direction + close-to-close
+            lookback = candles[max(0, i - 3):i]
+            bull_votes = 0
+            bear_votes = 0
+            for lb in lookback:
+                # Each previous candle's own body direction
+                if lb.get("close", 0) > lb.get("open", 0):
+                    bull_votes += 1
+                elif lb.get("close", 0) < lb.get("open", 0):
+                    bear_votes += 1
+            # Close-to-close trend between consecutive lookback candles
+            for j in range(len(lookback) - 1):
+                if lookback[j + 1].get("close", 0) > lookback[j].get("close", 0):
+                    bull_votes += 1
+                elif lookback[j + 1].get("close", 0) < lookback[j].get("close", 0):
+                    bear_votes += 1
+
+            approached_from_below = bull_votes > bear_votes
+            approached_from_above = bear_votes > bull_votes
+
+            # Current candle reverses: closes against the approach direction
+            cur_bearish = cl < prev_cl and cl < opn  # current candle is bearish
+            cur_bullish = cl > prev_cl and cl > opn  # current candle is bullish
+
+            # Reversal: approached from below (buy move), current candle reverses down
+            if approached_from_below and cur_bearish:
+                c["mid_rev"] = "🔴 MID SELL %s-%s" % (below[0], above[0])
+            # Reversal: approached from above (sell move), current candle reverses up
+            elif approached_from_above and cur_bullish:
+                c["mid_rev"] = "🟢 MID BUY %s-%s" % (below[0], above[0])
+
         for i, c in enumerate(candles):
             oi_now = c.get("oi", 0)
             if i == 0 or oi_now == 0:
@@ -1824,6 +1885,22 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     else:
                         enriched["mid_pct"] = 0.0
                         enriched["mid_label"] = "—"
+                    # Midpoint reversal for WS candles
+                    enriched["mid_rev"] = ""
+                    ws_pct_val = enriched.get("mid_pct", -1)
+                    all_closed = state["closed_candles"]
+                    if all_closed and 35 <= ws_pct_val <= 65:
+                        prev_ws = all_closed[-1]
+                        prev_ws_cl = prev_ws.get("close", 0)
+                        lb = all_closed[-3:] if len(all_closed) >= 3 else all_closed
+                        rc = sum(1 for j in range(len(lb) - 1) if lb[j+1].get("close",0) > lb[j].get("close",0))
+                        fc = sum(1 for j in range(len(lb) - 1) if lb[j+1].get("close",0) < lb[j].get("close",0))
+                        if prev_ws_cl > cl_ws: fc += 1
+                        elif prev_ws_cl < cl_ws: rc += 1
+                        if rc > fc and cl_ws < prev_ws_cl and ws_below:
+                            enriched["mid_rev"] = "🔴 MID SELL %s-%s" % (ws_below[0], ws_above[0])
+                        elif fc > rc and cl_ws > prev_ws_cl and ws_above:
+                            enriched["mid_rev"] = "🟢 MID BUY %s-%s" % (ws_below[0], ws_above[0])
                     state["closed_candles"].append(enriched)
                     candle_event = {"type": "candle_close", "candle": enriched}
                     asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(candle_event)), loop)

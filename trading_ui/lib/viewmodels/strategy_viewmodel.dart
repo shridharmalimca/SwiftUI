@@ -282,69 +282,99 @@ class StrategyViewModel extends ChangeNotifier {
     if (_stepIndex < _candles.length) {
       final candle = _candles[_stepIndex];
       final action = candle.tradeAction;
-      final hasOpen = _stepTrades.any((t) => t['status'] == 'OPEN');
+      final openTrade = _stepTrades.cast<Map<String, dynamic>?>().firstWhere(
+        (t) => t!['status'] == 'OPEN', orElse: () => null);
+      final openType = openTrade != null ? openTrade['option_type'] : null;
 
-      if (action == 'SELL' && !hasOpen) {
-        // Sell CE option
-        final cePrice = (sc['ce_open'] as num?)?.toDouble() ?? 0.0;
-        final entryPrice = cePrice > 0 ? cePrice : (sc['close'] as num?)?.toDouble() ?? 0.0;
-        if (entryPrice > 0) {
-          final qty = lots * _stepLotSize;
-          final isCeAvail = cePrice > 0;
-          _stepTrades.add({
-            'option_type': 'CE',
-            'symbol': isCeAvail ? _stepCeSymbol : '${_symbol}_CE(proxy)',
-            'strike': _stepStrikeCe,
-            'expiry': _stepExpiry,
-            'entry_price': entryPrice,
-            'current_price': entryPrice,
-            'exit_price': null,
-            'tp_price': (entryPrice * (1 - tpPct / 100) * 100).round() / 100.0,
-            'sl_price': (entryPrice * (1 + slPct / 100) * 100).round() / 100.0,
-            'qty': qty,
-            'lots': lots,
-            'pnl': 0.0,
-            'pnl_total': 0.0,
-            'status': 'OPEN',
-            'entry_time': sc['time'],
-            'exit_time': null,
-            'exit_reason': null,
-            'action': 'SELL $_stepStrikeCe CE${isCeAvail ? '' : '*'}',
-            'margin': 0.0,
-          });
-          if (isCeAvail) _fetchMargin(_stepCeSymbol, qty, entryPrice);
-          if (!isCeAvail) _statusMsg = 'Step ${_stepIndex + 1} — CE option data N/A, using underlying proxy';
+      // Determine if we should enter
+      // SELL signal → Sell CE; BUY signal → Sell PE
+      final wantType = action == 'SELL' ? 'CE' : (action == 'BUY' ? 'PE' : null);
+
+      if (wantType != null && openType == wantType) {
+        // Same direction already open — skip
+      } else if (wantType != null) {
+        // Close opposite trade if open
+        if (openTrade != null && openType != wantType) {
+          final isProxy = (openTrade['symbol'] as String).contains('proxy');
+          final isCall = openType == 'CE';
+          double exitPrice;
+          if (isProxy) {
+            exitPrice = (sc['close'] as num?)?.toDouble() ?? 0.0;
+          } else {
+            exitPrice = (isCall ? (sc['ce_open'] as num?) : (sc['pe_open'] as num?))?.toDouble() ?? 0.0;
+            if (exitPrice == 0) exitPrice = (sc['close'] as num?)?.toDouble() ?? 0.0;
+          }
+          final entry = (openTrade['entry_price'] as num).toDouble();
+          openTrade['exit_price'] = exitPrice;
+          openTrade['current_price'] = exitPrice;
+          openTrade['pnl'] = ((entry - exitPrice) * 100).round() / 100.0;
+          openTrade['pnl_total'] = ((entry - exitPrice) * (openTrade['qty'] as int) * 100).round() / 100.0;
+          openTrade['status'] = 'CLOSED';
+          openTrade['exit_time'] = sc['time'];
+          openTrade['exit_reason'] = 'REVERSAL';
         }
-      } else if (action == 'BUY' && !hasOpen) {
-        // Sell PE option
-        final pePrice = (sc['pe_open'] as num?)?.toDouble() ?? 0.0;
-        final entryPrice = pePrice > 0 ? pePrice : (sc['close'] as num?)?.toDouble() ?? 0.0;
-        if (entryPrice > 0) {
-          final qty = lots * _stepLotSize;
-          final isPeAvail = pePrice > 0;
-          _stepTrades.add({
-            'option_type': 'PE',
-            'symbol': isPeAvail ? _stepPeSymbol : '${_symbol}_PE(proxy)',
-            'strike': _stepStrikePe,
-            'expiry': _stepExpiry,
-            'entry_price': entryPrice,
-            'current_price': entryPrice,
-            'exit_price': null,
-            'tp_price': (entryPrice * (1 - tpPct / 100) * 100).round() / 100.0,
-            'sl_price': (entryPrice * (1 + slPct / 100) * 100).round() / 100.0,
-            'qty': qty,
-            'lots': lots,
-            'pnl': 0.0,
-            'pnl_total': 0.0,
-            'status': 'OPEN',
-            'entry_time': sc['time'],
-            'exit_time': null,
-            'exit_reason': null,
-            'action': 'SELL $_stepStrikePe PE${isPeAvail ? '' : '*'}',
-            'margin': 0.0,
-          });
-          if (isPeAvail) _fetchMargin(_stepPeSymbol, qty, entryPrice);
-          if (!isPeAvail) _statusMsg = 'Step ${_stepIndex + 1} — PE option data N/A, using underlying proxy';
+
+        // Open new trade
+        if (wantType == 'CE') {
+          final cePrice = (sc['ce_open'] as num?)?.toDouble() ?? 0.0;
+          final entryPrice = cePrice > 0 ? cePrice : (sc['close'] as num?)?.toDouble() ?? 0.0;
+          if (entryPrice > 0) {
+            final qty = lots * _stepLotSize;
+            final isCeAvail = cePrice > 0;
+            _stepTrades.add({
+              'option_type': 'CE',
+              'symbol': isCeAvail ? _stepCeSymbol : '${_symbol}_CE(proxy)',
+              'strike': _stepStrikeCe,
+              'expiry': _stepExpiry,
+              'entry_price': entryPrice,
+              'current_price': entryPrice,
+              'exit_price': null,
+              'tp_price': (entryPrice * (1 - tpPct / 100) * 100).round() / 100.0,
+              'sl_price': (entryPrice * (1 + slPct / 100) * 100).round() / 100.0,
+              'qty': qty,
+              'lots': lots,
+              'pnl': 0.0,
+              'pnl_total': 0.0,
+              'status': 'OPEN',
+              'entry_time': sc['time'],
+              'exit_time': null,
+              'exit_reason': null,
+              'action': 'SELL $_stepStrikeCe CE${isCeAvail ? '' : '*'}',
+              'margin': 0.0,
+            });
+            if (isCeAvail) _fetchMargin(_stepCeSymbol, qty, entryPrice);
+            if (!isCeAvail) _statusMsg = 'Step ${_stepIndex + 1} — CE option data N/A, using underlying proxy';
+          }
+        } else {
+          final pePrice = (sc['pe_open'] as num?)?.toDouble() ?? 0.0;
+          final entryPrice = pePrice > 0 ? pePrice : (sc['close'] as num?)?.toDouble() ?? 0.0;
+          if (entryPrice > 0) {
+            final qty = lots * _stepLotSize;
+            final isPeAvail = pePrice > 0;
+            _stepTrades.add({
+              'option_type': 'PE',
+              'symbol': isPeAvail ? _stepPeSymbol : '${_symbol}_PE(proxy)',
+              'strike': _stepStrikePe,
+              'expiry': _stepExpiry,
+              'entry_price': entryPrice,
+              'current_price': entryPrice,
+              'exit_price': null,
+              'tp_price': (entryPrice * (1 - tpPct / 100) * 100).round() / 100.0,
+              'sl_price': (entryPrice * (1 + slPct / 100) * 100).round() / 100.0,
+              'qty': qty,
+              'lots': lots,
+              'pnl': 0.0,
+              'pnl_total': 0.0,
+              'status': 'OPEN',
+              'entry_time': sc['time'],
+              'exit_time': null,
+              'exit_reason': null,
+              'action': 'SELL $_stepStrikePe PE${isPeAvail ? '' : '*'}',
+              'margin': 0.0,
+            });
+            if (isPeAvail) _fetchMargin(_stepPeSymbol, qty, entryPrice);
+            if (!isPeAvail) _statusMsg = 'Step ${_stepIndex + 1} — PE option data N/A, using underlying proxy';
+          }
         }
       }
     }

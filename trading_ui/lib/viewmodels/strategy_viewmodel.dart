@@ -286,9 +286,10 @@ class StrategyViewModel extends ChangeNotifier {
       // SELL signal → Sell CE; BUY signal → Sell PE
       final wantType = action == 'SELL' ? 'CE' : (action == 'BUY' ? 'PE' : null);
 
-      // Check if same type already open
+      // Check if same type already open OR was closed this step (avoid re-entry on same candle)
       final hasSameOpen = wantType != null && _stepTrades.any(
-        (t) => t['status'] == 'OPEN' && t['option_type'] == wantType);
+        (t) => t['option_type'] == wantType &&
+               (t['status'] == 'OPEN' || t['exit_time'] == sc['time']));
 
       if (wantType != null && !hasSameOpen) {
         // Open new trade (opposite open trade stays — user closes manually)

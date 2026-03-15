@@ -761,57 +761,74 @@ def step_trades(symbol: str, body: StepTradesRequest):
                 return {"candles": [], "message": "No expiry found for date"}
             exp_date = expiries[0]
 
-        # Auto-compute strikes from first candle if not provided
-        strike_ce = body.strike_ce
-        strike_pe = body.strike_pe
-        if strike_ce == 0 or strike_pe == 0:
-            spot = raw[0].get("close", 0) or raw[0].get("open", 0)
-            gap = _strike_gap(symbol)
+        # Compute all unique OTM strikes needed across all candles
+        gap = _strike_gap(symbol)
+        otm = body.otm_level
+        all_strikes = set()  # (type, strike)
+        for c in raw:
+            spot = c.get("close", 0)
             atm = round(spot / gap) * gap
-            otm = body.otm_level
-            strike_ce = atm + gap * otm
-            strike_pe = atm - gap * otm
+            all_strikes.add(("CE", int(atm + gap * otm)))
+            all_strikes.add(("PE", int(atm - gap * otm)))
 
-        # Find CE and PE option instruments
-        target_ce = target_pe = None
-        for inst in instruments:
-            if inst["name"].upper() == symbol.upper() and inst["expiry"] == exp_date:
-                if inst["instrument_type"] == "CE" and inst["strike"] == strike_ce:
-                    target_ce = inst
-                elif inst["instrument_type"] == "PE" and inst["strike"] == strike_pe:
-                    target_pe = inst
-
-        # Fetch option historical data
-        ce_candles = []
-        pe_candles = []
-        if target_ce:
-            ce_candles = kite.historical_data(
-                target_ce["instrument_token"], date_str, date_str, interval_str) or []
-        if target_pe:
-            pe_candles = kite.historical_data(
-                target_pe["instrument_token"], date_str, date_str, interval_str) or []
-
-        # Index option candles by time for alignment
-        ce_by_time = {}
-        for c in ce_candles:
-            t = str(c.get("date", ""))[:16]  # YYYY-MM-DD HH:MM
-            ce_by_time[t] = c
-        pe_by_time = {}
-        for c in pe_candles:
-            t = str(c.get("date", ""))[:16]
-            pe_by_time[t] = c
-
+        # Find and fetch historical data for each unique option instrument
+        option_data = {}  # "CE_25200" -> {sym, lot_size, by_time}
         lot_size = 1
-        if target_ce:
-            lot_size = target_ce.get("lot_size", 1)
-        elif target_pe:
-            lot_size = target_pe.get("lot_size", 1)
+        for opt_type, strike in all_strikes:
+            for inst in instruments:
+                if (inst["name"].upper() == symbol.upper()
+                        and inst["expiry"] == exp_date
+                        and inst["instrument_type"] == opt_type
+                        and inst["strike"] == strike):
+                    hist = kite.historical_data(
+                        inst["instrument_token"], date_str, date_str, interval_str) or []
+                    by_time = {}
+                    for h in hist:
+                        t = str(h.get("date", ""))[:16]
+                        by_time[t] = h
+                    key = f"{opt_type}_{strike}"
+                    option_data[key] = {
+                        "tradingsymbol": inst["tradingsymbol"],
+                        "lot_size": inst.get("lot_size", 1),
+                        "by_time": by_time,
+                    }
+                    lot_size = inst.get("lot_size", 1)
+                    break
+
+        # Build strikes_info for frontend
+        strikes_info = {}
+        for key, od in option_data.items():
+            strikes_info[key] = {
+                "tradingsymbol": od["tradingsymbol"],
+                "lot_size": od["lot_size"],
+            }
 
         result = []
         for c in raw:
             t = str(c.get("date", ""))[:16]
-            ce = ce_by_time.get(t, {})
-            pe = pe_by_time.get(t, {})
+            spot = c.get("close", 0)
+            atm = round(spot / gap) * gap
+            ce_strike = int(atm + gap * otm)
+            pe_strike = int(atm - gap * otm)
+
+            # Dynamic strike option prices
+            ce_key = f"CE_{ce_strike}"
+            pe_key = f"PE_{pe_strike}"
+            ce = option_data.get(ce_key, {}).get("by_time", {}).get(t, {})
+            pe = option_data.get(pe_key, {}).get("by_time", {}).get(t, {})
+
+            # All available option prices for this timestamp
+            opts = {}
+            for okey, od in option_data.items():
+                cd = od["by_time"].get(t)
+                if cd:
+                    opts[okey] = {
+                        "open": cd.get("open", 0),
+                        "high": cd.get("high", 0),
+                        "low": cd.get("low", 0),
+                        "close": cd.get("close", 0),
+                    }
+
             result.append({
                 "time": t,
                 "open": c.get("open", 0),
@@ -819,6 +836,8 @@ def step_trades(symbol: str, body: StepTradesRequest):
                 "low": c.get("low", 0),
                 "close": c.get("close", 0),
                 "volume": c.get("volume", 0),
+                "ce_strike": ce_strike,
+                "pe_strike": pe_strike,
                 "ce_open": ce.get("open", 0),
                 "ce_high": ce.get("high", 0),
                 "ce_low": ce.get("low", 0),
@@ -827,16 +846,14 @@ def step_trades(symbol: str, body: StepTradesRequest):
                 "pe_high": pe.get("high", 0),
                 "pe_low": pe.get("low", 0),
                 "pe_close": pe.get("close", 0),
+                "options": opts,
             })
 
         return {
             "candles": result,
-            "strike_ce": strike_ce,
-            "strike_pe": strike_pe,
             "expiry": exp_date.isoformat(),
             "lot_size": lot_size,
-            "ce_symbol": target_ce["tradingsymbol"] if target_ce else "",
-            "pe_symbol": target_pe["tradingsymbol"] if target_pe else "",
+            "strikes_info": strikes_info,
         }
     except HTTPException:
         raise

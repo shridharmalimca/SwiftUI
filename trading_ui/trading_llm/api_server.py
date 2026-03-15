@@ -1163,6 +1163,25 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
                 c["mid_between"] = 0.0
             c["mid_label"] = (line1 + "\n" + line2).strip() if line2 else line1
 
+            # Mid% Buy/Sell signal
+            # Sell:
+            #   1. Rejected from resistance: btwn >= 80 AND dist <= -0.10 (near upper level, dropping)
+            #   2. Continuation sell: btwn < 25 AND vol ok (price well below midpoint with volume)
+            # Buy:
+            #   1. Bouncing from support: btwn <= 20 AND dist >= 0.10 (near lower level, rising)
+            #   2. Continuation buy: btwn > 75 AND vol ok (price well above midpoint with volume)
+            mid_sig = ""
+            dist = c.get("mid_pct", 0)
+            btwn = c.get("mid_between", 50)
+            vol = c.get("vol_signal", "—")
+            vol_ok = vol not in ("—", "Low Vol")
+            if (btwn >= 80 and dist <= -0.10) or (btwn < 25 and vol_ok and dist > 0):
+                mid_sig = "🔴 SELL"
+            elif (btwn <= 20 and dist >= 0.10) or (btwn > 75 and vol_ok and dist < 0):
+                mid_sig = "🟢 BUY"
+            if mid_sig:
+                c["mid_label"] = c["mid_label"] + "\n" + mid_sig
+
         # Midpoint reversal detection
         # Track approach direction and flag reversals at midpoint zone
         for i, c in enumerate(candles):
@@ -2043,6 +2062,18 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     else:
                         enriched["mid_between"] = 0.0
                     enriched["mid_label"] = (ws_line1 + "\n" + ws_line2).strip() if ws_line2 else ws_line1
+                    # Mid% Buy/Sell signal for WS
+                    ws_dist = enriched.get("mid_pct", 0)
+                    ws_btwn = enriched.get("mid_between", 50)
+                    ws_vol = enriched.get("vol_signal", "—")
+                    ws_vol_ok = ws_vol not in ("—", "Low Vol")
+                    ws_mid_sig = ""
+                    if (ws_btwn >= 80 and ws_dist <= -0.10) or (ws_btwn < 25 and ws_vol_ok and ws_dist > 0):
+                        ws_mid_sig = "🔴 SELL"
+                    elif (ws_btwn <= 20 and ws_dist >= 0.10) or (ws_btwn > 75 and ws_vol_ok and ws_dist < 0):
+                        ws_mid_sig = "🟢 BUY"
+                    if ws_mid_sig:
+                        enriched["mid_label"] = enriched["mid_label"] + "\n" + ws_mid_sig
                     # Midpoint reversal for WS candles
                     enriched["mid_rev"] = ""
                     all_closed = state["closed_candles"]

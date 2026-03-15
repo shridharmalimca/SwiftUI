@@ -1021,10 +1021,10 @@ def _trade_action(candle: dict) -> str:
         if "BUY" in ls:
             return "BUY"
 
-    # 4. Weak agreement at Rej level = trap → opposite action
-    if "Buy Rej" in ls and is_weak and sig_dir == "BUY" and score > 36:
-        return "SELL"
+    # 4. Weak agreement at Rej level → follow direction
     if "Sell Rej" in ls and is_weak and sig_dir == "SELL" and score > 36:
+        return "SELL"
+    if "Buy Rej" in ls and is_weak and sig_dir == "BUY" and score > 36:
         return "BUY"
 
     # 5. Sell/Buy Rej remaining weak cases (disagrees or neutral)

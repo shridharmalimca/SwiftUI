@@ -1116,90 +1116,6 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
              if isinstance(v, (int, float)) and v > 0
              and k not in ("prev_high", "prev_low", "prev_close")],
             key=lambda x: x[1])
-        # Midpoint reversal detection
-        # Track approach direction and flag reversals at midpoint zone
-        for i, c in enumerate(candles):
-            c["mid_rev"] = ""
-            if i < 1:
-                continue
-            prev = candles[i - 1]
-            cl = c.get("close", 0)
-            opn = c.get("open", 0)
-            prev_cl = prev.get("close", 0)
-            prev_opn = prev.get("open", 0)
-
-            # Find which levels current candle is between
-            below = above = None
-            for name, val in sorted_lvls:
-                if val <= cl:
-                    below = (name, val)
-                if val >= cl and above is None:
-                    above = (name, val)
-            if not below or not above or below[0] == above[0]:
-                continue
-
-            # Compute position between the two levels (0-100%) for midpoint zone check
-            rng = above[1] - below[1]
-            if rng <= 0:
-                continue
-            between_pct = (cl - below[1]) / rng * 100
-            in_mid_zone = 35 <= between_pct <= 65
-            if not in_mid_zone:
-                continue
-
-            # Approach direction: use previous candle(s) body direction + close-to-close
-            lookback = candles[max(0, i - 3):i]
-            bull_votes = 0
-            bear_votes = 0
-            for lb in lookback:
-                # Each previous candle's own body direction
-                if lb.get("close", 0) > lb.get("open", 0):
-                    bull_votes += 1
-                elif lb.get("close", 0) < lb.get("open", 0):
-                    bear_votes += 1
-            # Close-to-close trend between consecutive lookback candles
-            for j in range(len(lookback) - 1):
-                if lookback[j + 1].get("close", 0) > lookback[j].get("close", 0):
-                    bull_votes += 1
-                elif lookback[j + 1].get("close", 0) < lookback[j].get("close", 0):
-                    bear_votes += 1
-
-            approached_from_below = bull_votes > bear_votes
-            approached_from_above = bear_votes > bull_votes
-
-            # Current candle reverses: closes against the approach direction
-            cur_bearish = cl < prev_cl and cl < opn  # current candle is bearish
-            cur_bullish = cl > prev_cl and cl > opn  # current candle is bullish
-
-            # Count consecutive candles (including current) that closed on the
-            # same side of the midpoint within the SAME level band.
-            # Reversal only valid if 1-2 candles crossed — fresh reversal.
-            mid_val = (below[1] + above[1]) / 2
-            consec_above = 0
-            consec_below = 0
-            for k in range(i, max(i - 5, -1), -1):
-                kc = candles[k].get("close", 0)
-                # Must be in the same level band
-                if kc < below[1] or kc > above[1]:
-                    break
-                if kc >= mid_val:
-                    if consec_below > 0:
-                        break
-                    consec_above += 1
-                else:
-                    if consec_above > 0:
-                        break
-                    consec_below += 1
-
-            # Reversal: approached from below (buy move), current candle reverses down
-            # Only valid if ≤2 candles closed above midpoint (fresh cross)
-            if approached_from_below and cur_bearish and 1 <= consec_above <= 2:
-                c["mid_rev"] = "🔴 Sell Rev %s-%s" % (below[0], above[0])
-            # Reversal: approached from above (sell move), current candle reverses up
-            # Only valid if ≤2 candles closed below midpoint (fresh cross)
-            elif approached_from_above and cur_bullish and 1 <= consec_below <= 2:
-                c["mid_rev"] = "🟢 Buy Rev %s-%s" % (below[0], above[0])
-
         # ── Level proximity + S/R flip tracking ───────────────────────────
         # For each Camarilla level (and midpoints), track:
         #   - first_touch: candle index where close first came within threshold
@@ -2034,57 +1950,14 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     score, label = _strong_signal(enriched, prev=prev_enriched, lv=lv)
                     enriched["strong_score"] = score
                     enriched["strong_signal"] = label
-                    # Midpoint reversal for WS candles
-                    enriched["mid_rev"] = ""
+                    # WS candle level computations
                     cl_ws = enriched.get("close", 0)
                     ws_lvls = sorted(
                         [(k, v) for k, v in lv.as_dict().items()
                          if isinstance(v, (int, float)) and v > 0
                          and k not in ("prev_high", "prev_low", "prev_close")],
                         key=lambda x: x[1])
-                    ws_below = ws_above = None
-                    for nm, vl in ws_lvls:
-                        if vl <= cl_ws:
-                            ws_below = (nm, vl)
-                        if vl >= cl_ws and ws_above is None:
-                            ws_above = (nm, vl)
                     all_closed = state["closed_candles"]
-                    # Compute between-levels pct for midpoint zone check
-                    ws_in_mid = False
-                    if ws_below and ws_above and ws_below[0] != ws_above[0]:
-                        ws_rng = ws_above[1] - ws_below[1]
-                        if ws_rng > 0:
-                            ws_between_pct = (cl_ws - ws_below[1]) / ws_rng * 100
-                            ws_in_mid = 35 <= ws_between_pct <= 65
-                    if all_closed and ws_in_mid:
-                        prev_ws = all_closed[-1]
-                        prev_ws_cl = prev_ws.get("close", 0)
-                        lb = all_closed[-3:] if len(all_closed) >= 3 else all_closed
-                        rc = sum(1 for j in range(len(lb) - 1) if lb[j+1].get("close",0) > lb[j].get("close",0))
-                        fc = sum(1 for j in range(len(lb) - 1) if lb[j+1].get("close",0) < lb[j].get("close",0))
-                        if prev_ws_cl > cl_ws: fc += 1
-                        elif prev_ws_cl < cl_ws: rc += 1
-                        # Count consecutive candles on same side of midpoint (fresh cross filter)
-                        ws_mid_val = (ws_below[1] + ws_above[1]) / 2
-                        ws_consec_above = 0
-                        ws_consec_below = 0
-                        check_candles = all_closed[-5:] + [enriched]
-                        for wk in range(len(check_candles) - 1, -1, -1):
-                            wkc = check_candles[wk].get('close', 0)
-                            if wkc < ws_below[1] or wkc > ws_above[1]:
-                                break
-                            if wkc >= ws_mid_val:
-                                if ws_consec_below > 0:
-                                    break
-                                ws_consec_above += 1
-                            else:
-                                if ws_consec_above > 0:
-                                    break
-                                ws_consec_below += 1
-                        if rc > fc and cl_ws < prev_ws_cl and ws_below and 1 <= ws_consec_above <= 2:
-                            enriched["mid_rev"] = "🔴 Sell Rev %s-%s" % (ws_below[0], ws_above[0])
-                        elif fc > rc and cl_ws > prev_ws_cl and ws_above and 1 <= ws_consec_below <= 2:
-                            enriched["mid_rev"] = "🟢 Buy Rev %s-%s" % (ws_below[0], ws_above[0])
                     # Level proximity + S/R flip for WS candles
                     enriched["level_tag"] = ""
                     if cl_ws > 0:

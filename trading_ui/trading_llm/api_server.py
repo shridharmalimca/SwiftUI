@@ -1116,26 +1116,26 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
              if isinstance(v, (int, float)) and v > 0
              and k not in ("prev_high", "prev_low", "prev_close")],
             key=lambda x: x[1])
-        for c in candles:
+        for i, c in enumerate(candles):
             cl = c.get("close", 0)
-            below = above = None
+            prev_cl = candles[i - 1].get("close", 0) if i > 0 else cl
+            # Find nearest level
+            nearest_name = ""
+            nearest_val = 0
+            nearest_dist = float("inf")
             for name, val in sorted_lvls:
-                if val <= cl:
-                    below = (name, val)
-                if val >= cl and above is None:
-                    above = (name, val)
-            if below and above and below[0] != above[0]:
-                rng = above[1] - below[1]
-                if rng > 0:
-                    pct = (cl - below[1]) / rng * 100
-                    c["mid_pct"] = round(pct, 0)
-                    if cl > (below[1] + above[1]) / 2:
-                        c["mid_label"] = "%s ↓%.0f%%" % (above[0], 100 - pct)
-                    else:
-                        c["mid_label"] = "%s ↑%.0f%%" % (below[0], pct)
+                d = abs(cl - val)
+                if d < nearest_dist:
+                    nearest_dist = d
+                    nearest_name = name
+                    nearest_val = val
+            if nearest_name and nearest_val > 0:
+                dist_pct = (cl - nearest_val) / nearest_val * 100
+                if dist_pct >= 0:
+                    c["mid_label"] = "%s +%.2f%%" % (nearest_name, dist_pct)
                 else:
-                    c["mid_pct"] = 50.0
-                    c["mid_label"] = "—"
+                    c["mid_label"] = "%s %.2f%%" % (nearest_name, dist_pct)
+                c["mid_pct"] = round(dist_pct, 2)
             else:
                 c["mid_pct"] = 0.0
                 c["mid_label"] = "—"
@@ -1151,10 +1151,6 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             opn = c.get("open", 0)
             prev_cl = prev.get("close", 0)
             prev_opn = prev.get("open", 0)
-            pct = c.get("mid_pct", -1)
-
-            if pct < 0:
-                continue
 
             # Find which levels current candle is between
             below = above = None
@@ -1166,7 +1162,12 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             if not below or not above or below[0] == above[0]:
                 continue
 
-            in_mid_zone = 35 <= pct <= 65
+            # Compute position between the two levels (0-100%) for midpoint zone check
+            rng = above[1] - below[1]
+            if rng <= 0:
+                continue
+            between_pct = (cl - below[1]) / rng * 100
+            in_mid_zone = 35 <= between_pct <= 65
             if not in_mid_zone:
                 continue
 
@@ -1981,31 +1982,40 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                          and k not in ("prev_high", "prev_low", "prev_close")],
                         key=lambda x: x[1])
                     ws_below = ws_above = None
+                    ws_nearest_name = ""
+                    ws_nearest_val = 0
+                    ws_nearest_dist = float("inf")
                     for nm, vl in ws_lvls:
                         if vl <= cl_ws:
                             ws_below = (nm, vl)
                         if vl >= cl_ws and ws_above is None:
                             ws_above = (nm, vl)
-                    if ws_below and ws_above and ws_below[0] != ws_above[0]:
-                        ws_rng = ws_above[1] - ws_below[1]
-                        if ws_rng > 0:
-                            ws_pct = (cl_ws - ws_below[1]) / ws_rng * 100
-                            enriched["mid_pct"] = round(ws_pct, 0)
-                            if cl_ws > (ws_below[1] + ws_above[1]) / 2:
-                                enriched["mid_label"] = "%s ↓%.0f%%" % (ws_above[0], 100 - ws_pct)
-                            else:
-                                enriched["mid_label"] = "%s ↑%.0f%%" % (ws_below[0], ws_pct)
+                        d = abs(cl_ws - vl)
+                        if d < ws_nearest_dist:
+                            ws_nearest_dist = d
+                            ws_nearest_name = nm
+                            ws_nearest_val = vl
+                    if ws_nearest_name and ws_nearest_val > 0:
+                        dist_pct = (cl_ws - ws_nearest_val) / ws_nearest_val * 100
+                        enriched["mid_pct"] = round(dist_pct, 2)
+                        if dist_pct >= 0:
+                            enriched["mid_label"] = "%s +%.2f%%" % (ws_nearest_name, dist_pct)
                         else:
-                            enriched["mid_pct"] = 50.0
-                            enriched["mid_label"] = "—"
+                            enriched["mid_label"] = "%s %.2f%%" % (ws_nearest_name, dist_pct)
                     else:
                         enriched["mid_pct"] = 0.0
                         enriched["mid_label"] = "—"
                     # Midpoint reversal for WS candles
                     enriched["mid_rev"] = ""
-                    ws_pct_val = enriched.get("mid_pct", -1)
                     all_closed = state["closed_candles"]
-                    if all_closed and 35 <= ws_pct_val <= 65:
+                    # Compute between-levels pct for midpoint zone check
+                    ws_in_mid = False
+                    if ws_below and ws_above and ws_below[0] != ws_above[0]:
+                        ws_rng = ws_above[1] - ws_below[1]
+                        if ws_rng > 0:
+                            ws_between_pct = (cl_ws - ws_below[1]) / ws_rng * 100
+                            ws_in_mid = 35 <= ws_between_pct <= 65
+                    if all_closed and ws_in_mid:
                         prev_ws = all_closed[-1]
                         prev_ws_cl = prev_ws.get("close", 0)
                         lb = all_closed[-3:] if len(all_closed) >= 3 else all_closed

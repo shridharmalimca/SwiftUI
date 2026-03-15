@@ -14,8 +14,8 @@ class StrategyView extends StatefulWidget {
 
 class _StrategyViewState extends State<StrategyView> {
   final _symbolCtrl = TextEditingController(text: 'NIFTY');
-  final _tpCtrl = TextEditingController(text: '50');
-  final _slCtrl = TextEditingController(text: '30');
+  final _tpCtrl = TextEditingController(text: '20');
+  final _slCtrl = TextEditingController(text: '20');
   final _lotsCtrl = TextEditingController(text: '1');
   int? _expandedIdx;
 

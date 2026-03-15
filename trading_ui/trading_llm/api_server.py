@@ -1175,13 +1175,21 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             candle_down = cl < c.get("open", cl)
             candle_up = cl > c.get("open", cl)
             near_level = abs(dist) <= 0.10
+            # Previous candle's mid_between for midpoint rejection detection
+            prev_btwn = candles[i - 1].get("mid_between", 50) if i > 0 else 50
             if btwn >= 80 and near_level:
                 mid_sig = "🔴 SELL"
             elif btwn < 25 and vol_ok and candle_down:
                 mid_sig = "🔴 SELL"
+            # Midpoint rejection sell: price approached midpoint from below but fell back
+            elif btwn < 40 and prev_btwn > btwn and candle_down and dist > 0:
+                mid_sig = "🔴 SELL"
             elif btwn <= 20 and near_level:
                 mid_sig = "🟢 BUY"
             elif btwn > 75 and vol_ok and candle_up:
+                mid_sig = "🟢 BUY"
+            # Midpoint rejection buy: price approached midpoint from above but bounced back
+            elif btwn > 60 and prev_btwn < btwn and candle_up and dist < 0:
                 mid_sig = "🟢 BUY"
             if mid_sig:
                 c["mid_label"] = c["mid_label"] + "\n" + mid_sig
@@ -2075,13 +2083,18 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     ws_candle_down = cl_ws < enriched.get("open", cl_ws)
                     ws_candle_up = cl_ws > enriched.get("open", cl_ws)
                     ws_near = abs(ws_dist) <= 0.10
+                    ws_prev_btwn = all_closed[-1].get("mid_between", 50) if all_closed else 50
                     if ws_btwn >= 80 and ws_near:
                         ws_mid_sig = "🔴 SELL"
                     elif ws_btwn < 25 and ws_vol_ok and ws_candle_down:
                         ws_mid_sig = "🔴 SELL"
+                    elif ws_btwn < 40 and ws_prev_btwn > ws_btwn and ws_candle_down and ws_dist > 0:
+                        ws_mid_sig = "🔴 SELL"
                     elif ws_btwn <= 20 and ws_near:
                         ws_mid_sig = "🟢 BUY"
                     elif ws_btwn > 75 and ws_vol_ok and ws_candle_up:
+                        ws_mid_sig = "🟢 BUY"
+                    elif ws_btwn > 60 and ws_prev_btwn < ws_btwn and ws_candle_up and ws_dist < 0:
                         ws_mid_sig = "🟢 BUY"
                     if ws_mid_sig:
                         enriched["mid_label"] = enriched["mid_label"] + "\n" + ws_mid_sig

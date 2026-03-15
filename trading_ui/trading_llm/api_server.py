@@ -991,6 +991,37 @@ def _strong_signal(c: dict, prev: dict = None, lv = None) -> tuple:
             return score, "WEAK — %d" % score
 
 
+def _trade_action(candle: dict) -> str:
+    """Derive trade action from level_signal + strong_score."""
+    ls = candle.get("level_signal", "")
+    score = candle.get("strong_score", 0)
+    sig = candle.get("strong_signal", "")
+
+    # Sell Rej / Buy Rej + score > 36
+    if "Sell Rej" in ls and score > 36:
+        return "SELL"
+    if "Buy Rej" in ls and score > 36:
+        return "BUY"
+
+    # False BO / False BD + score > 30
+    if "False BO" in ls and score > 30:
+        return "SELL"
+    if "False BD" in ls and score > 30:
+        return "BUY"
+
+    # Breakdown / Breakout + score > 36
+    if "Breakdown" in ls and "False" not in ls and score > 36:
+        return "SELL"
+    if "Breakout" in ls and "False" not in ls and score > 36:
+        return "BUY"
+
+    # Weak signals below 35 → HOLD
+    if score < 35 and ("WEAK" in sig):
+        return "HOLD"
+
+    return ""
+
+
 def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels,
                    prev_candles: list = None, avg_vol: float = 0) -> dict:
     close = c.get("close", 0)
@@ -1340,6 +1371,7 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             score, label = _strong_signal(c, prev=prev_c, lv=lv)
             c["strong_score"] = score
             c["strong_signal"] = label
+            c["trade_action"] = _trade_action(c)
 
         return {"symbol": sym, "interval": interval, "date": date_str, "candles": candles, "levels": lv.as_dict()}
     except Exception as e:
@@ -2095,6 +2127,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     score, label = _strong_signal(enriched, prev=prev_enriched, lv=lv)
                     enriched["strong_score"] = score
                     enriched["strong_signal"] = label
+                    enriched["trade_action"] = _trade_action(enriched)
                     state["closed_candles"].append(enriched)
                     candle_event = {"type": "candle_close", "candle": enriched}
                     asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(candle_event)), loop)

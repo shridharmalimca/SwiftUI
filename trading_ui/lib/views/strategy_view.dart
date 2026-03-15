@@ -549,8 +549,10 @@ class _StrategyViewState extends State<StrategyView> {
     final lines = c.midLabel.split('\n');
     final line1 = lines.isNotEmpty ? lines[0] : '—';
     final line2 = lines.length > 1 ? lines[1] : '';
+    final line3 = lines.length > 2 ? lines[2] : '';
     final color1 = c.midPct > 0 ? const Color(0xFF00C897) : c.midPct < 0 ? const Color(0xFFFF5252) : Colors.white54;
     final color2 = c.midBetween >= 50 ? const Color(0xFF00C897).withValues(alpha: 0.7) : Colors.amber.withValues(alpha: 0.7);
+    final color3 = line3.contains('SELL') ? const Color(0xFFFF5252) : line3.contains('BUY') ? const Color(0xFF00C897) : Colors.white54;
     return SizedBox(
       width: width,
       child: Column(
@@ -560,6 +562,8 @@ class _StrategyViewState extends State<StrategyView> {
           Text(line1, style: TextStyle(color: color1, fontSize: 11, fontWeight: c.midPct.abs() < 0.1 ? FontWeight.bold : FontWeight.normal), overflow: TextOverflow.ellipsis),
           if (line2.isNotEmpty)
             Text(line2, style: TextStyle(color: color2, fontSize: 9), overflow: TextOverflow.ellipsis),
+          if (line3.isNotEmpty)
+            Text(line3, style: TextStyle(color: color3, fontSize: 10, fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis),
         ],
       ),
     );

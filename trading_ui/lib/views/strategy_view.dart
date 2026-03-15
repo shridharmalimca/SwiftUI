@@ -833,8 +833,8 @@ class _StrategyViewState extends State<StrategyView> {
             if (tvm.peStrikes.isNotEmpty)
               _tradeSimBtn(tvm, tvm.peStrikes.last, 'PE'),
             const SizedBox(width: 10),
-            // Step-through button
-            if (tvm.ceStrikes.isNotEmpty && tvm.peStrikes.isNotEmpty && !vm.stepperActive)
+            // Step-through button — always show when candles are loaded
+            if (vm.candles.isNotEmpty && !vm.stepperActive)
               _stepStartBtn(vm, tvm),
             if (vm.stepperActive)
               InkWell(
@@ -974,13 +974,31 @@ class _StrategyViewState extends State<StrategyView> {
   Widget _stepStartBtn(StrategyViewModel vm, TradeViewModel tvm) {
     return InkWell(
       onTap: vm.loading ? null : () {
-        final ce = tvm.ceStrikes.isNotEmpty ? tvm.ceStrikes.last : null;
-        final pe = tvm.peStrikes.isNotEmpty ? tvm.peStrikes.last : null;
-        if (ce == null || pe == null || tvm.selectedExpiry.isEmpty) return;
+        if (tvm.selectedExpiry.isEmpty) {
+          // Show warning
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Select an expiry first'), duration: Duration(seconds: 2)),
+          );
+          return;
+        }
+        // Use loaded strikes if available, otherwise compute from candle price
+        int strikeCe, strikePe;
+        if (tvm.ceStrikes.isNotEmpty && tvm.peStrikes.isNotEmpty) {
+          strikeCe = tvm.ceStrikes[tvm.otmLevel - 1 < tvm.ceStrikes.length ? tvm.otmLevel - 1 : tvm.ceStrikes.length - 1].strike;
+          strikePe = tvm.peStrikes[tvm.otmLevel - 1 < tvm.peStrikes.length ? tvm.otmLevel - 1 : tvm.peStrikes.length - 1].strike;
+        } else if (vm.candles.isNotEmpty) {
+          final spot = vm.candles.first.close;
+          final gap = vm.symbol == 'BANKNIFTY' ? 100 : 50;
+          final atm = (spot / gap).round() * gap;
+          strikeCe = atm + gap * tvm.otmLevel;
+          strikePe = atm - gap * tvm.otmLevel;
+        } else {
+          return;
+        }
         vm.startStepper(
           expiry: tvm.selectedExpiry,
-          strikeCe: ce.strike,
-          strikePe: pe.strike,
+          strikeCe: strikeCe,
+          strikePe: strikePe,
           lots: tvm.lots,
           tpPct: tvm.tpPct,
           slPct: tvm.slPct,

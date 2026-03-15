@@ -287,7 +287,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  const cols = ['Time', 'Close', 'Buy%', 'Sell%', 'Vol', 'Flow', 'Mid%', 'Mid Rev', 'Level', 'OI Activity', 'Trend', 'Zone', 'Signal', 'Final', 'Reason'];
+  const cols = ['Time', 'Close', 'Buy%', 'Sell%', 'Vol', 'Flow', 'Mid Rev', 'Level', 'OI Activity', 'Trend', 'Zone', 'Signal', 'Final', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -527,7 +527,6 @@ class _StrategyViewState extends State<StrategyView> {
           _cell('${c.sellPressure}%',          52, color: sellColor, bold: c.sellPressure >= 60),
           _cell(c.volSignal,                   100, color: volColor),
           _cell(c.flow,                        120, color: flowColor, bold: !c.flow.contains('—')),
-          _midPctCell(c, 130),
           _cell(c.midRev,                       130, color: c.midRev.contains('Sell') ? const Color(0xFFFF5252) : c.midRev.contains('Buy') ? const Color(0xFF00C897) : Colors.white38, bold: c.midRev.isNotEmpty),
           _cell(c.levelTag,                     120, color: c.levelTag.contains('Fresh') ? const Color(0xFF00C897) : c.levelTag.contains('Flip') ? Colors.amber : c.levelTag.contains('Weak') ? const Color(0xFFFF5252) : Colors.white54, bold: c.levelTag.isNotEmpty),
           _cell(c.oiSignal,                    130, color: oiColor, bold: !c.oiSignal.contains('—')),
@@ -540,30 +539,6 @@ class _StrategyViewState extends State<StrategyView> {
           Expanded(child: Text(c.reason,
               style: const TextStyle(color: Colors.white54, fontSize: 11),
               overflow: TextOverflow.ellipsis)),
-        ],
-      ),
-    );
-  }
-
-  Widget _midPctCell(CandleModel c, double width) {
-    final lines = c.midLabel.split('\n');
-    final line1 = lines.isNotEmpty ? lines[0] : '—';
-    final line2 = lines.length > 1 ? lines[1] : '';
-    final line3 = lines.length > 2 ? lines[2] : '';
-    final color1 = c.midPct > 0 ? const Color(0xFF00C897) : c.midPct < 0 ? const Color(0xFFFF5252) : Colors.white54;
-    final color2 = c.midBetween > 0 ? const Color(0xFF00C897).withValues(alpha: 0.7) : c.midBetween < 0 ? const Color(0xFFFF5252).withValues(alpha: 0.7) : Colors.white54;
-    final color3 = line3.contains('SELL') ? const Color(0xFFFF5252) : line3.contains('BUY') ? const Color(0xFF00C897) : Colors.white54;
-    return SizedBox(
-      width: width,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(line1, style: TextStyle(color: color1, fontSize: 11, fontWeight: c.midPct.abs() < 0.1 ? FontWeight.bold : FontWeight.normal), overflow: TextOverflow.ellipsis),
-          if (line2.isNotEmpty)
-            Text(line2, style: TextStyle(color: color2, fontSize: 9), overflow: TextOverflow.ellipsis),
-          if (line3.isNotEmpty)
-            Text(line3, style: TextStyle(color: color3, fontSize: 10, fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis),
         ],
       ),
     );

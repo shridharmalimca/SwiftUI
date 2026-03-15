@@ -1116,85 +1116,6 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
              if isinstance(v, (int, float)) and v > 0
              and k not in ("prev_high", "prev_low", "prev_close")],
             key=lambda x: x[1])
-        for i, c in enumerate(candles):
-            cl = c.get("close", 0)
-            prev_cl = candles[i - 1].get("close", 0) if i > 0 else cl
-            # Find nearest level + surrounding levels
-            nearest_name = ""
-            nearest_val = 0
-            nearest_dist = float("inf")
-            below = above = None
-            for name, val in sorted_lvls:
-                d = abs(cl - val)
-                if d < nearest_dist:
-                    nearest_dist = d
-                    nearest_name = name
-                    nearest_val = val
-                if val <= cl:
-                    below = (name, val)
-                if val >= cl and above is None:
-                    above = (name, val)
-            # Line 1: distance from nearest level
-            if nearest_name and nearest_val > 0:
-                dist_pct = (cl - nearest_val) / nearest_val * 100
-                if dist_pct >= 0:
-                    line1 = "%s +%.2f%%" % (nearest_name, dist_pct)
-                else:
-                    line1 = "%s %.2f%%" % (nearest_name, dist_pct)
-                c["mid_pct"] = round(dist_pct, 2)
-            else:
-                line1 = "—"
-                c["mid_pct"] = 0.0
-            # Line 2: position relative to midpoint (0 = midpoint, + = above, - = below)
-            if below and above and below[0] != above[0]:
-                rng = above[1] - below[1]
-                if rng > 0:
-                    between_pct = (cl - below[1]) / rng * 100
-                    mid_from_center = round(between_pct - 50, 0)  # 0 = midpoint
-                    if mid_from_center >= 0:
-                        line2 = "Mid %s-%s +%.0f" % (below[0], above[0], mid_from_center)
-                    else:
-                        line2 = "Mid %s-%s %.0f" % (below[0], above[0], mid_from_center)
-                    c["mid_between"] = mid_from_center
-                else:
-                    line2 = ""
-                    c["mid_between"] = 0.0
-            else:
-                line2 = ""
-                c["mid_between"] = 0.0
-            c["mid_label"] = (line1 + "\n" + line2).strip() if line2 else line1
-
-            # Mid% Buy/Sell signal
-            # mid_between: 0 = midpoint, + = above midpoint, - = below midpoint
-            # Sell: dist < 0 AND mid < 0 (price below level AND below midpoint = continuous sell)
-            #   OR: near level (|dist| <= 0.20) AND mid > 0 (at level, above midpoint = rejection sell)
-            #   OR: midpoint rejection (approaching mid from below, fell back)
-            # Buy: dist > 0 AND mid > 0 (price above level AND above midpoint = continuous buy)
-            #   OR: near level (|dist| <= 0.20) AND mid < 0 (at level, below midpoint = rejection buy)
-            #   OR: midpoint rejection (approaching mid from above, bounced back)
-            mid_sig = ""
-            dist = c.get("mid_pct", 0)
-            mid = c.get("mid_between", 0)
-            prev_mid = candles[i - 1].get("mid_between", 0) if i > 0 else 0
-            candle_down = cl < c.get("open", cl)
-            candle_up = cl > c.get("open", cl)
-            # Sell conditions
-            if dist < 0 and mid < 0:
-                mid_sig = "🔴 SELL"
-            elif abs(dist) <= 0.20 and mid > 0 and candle_down:
-                mid_sig = "🔴 SELL"
-            elif mid < 0 and prev_mid > mid and candle_down:
-                mid_sig = "🔴 SELL"
-            # Buy conditions
-            elif dist > 0 and mid > 0:
-                mid_sig = "🟢 BUY"
-            elif abs(dist) <= 0.20 and mid < 0 and candle_up:
-                mid_sig = "🟢 BUY"
-            elif mid > 0 and prev_mid < mid and candle_up:
-                mid_sig = "🟢 BUY"
-            if mid_sig:
-                c["mid_label"] = c["mid_label"] + "\n" + mid_sig
-
         # Midpoint reversal detection
         # Track approach direction and flag reversals at midpoint zone
         for i, c in enumerate(candles):
@@ -2029,7 +1950,8 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     score, label = _strong_signal(enriched, prev=prev_enriched, lv=lv)
                     enriched["strong_score"] = score
                     enriched["strong_signal"] = label
-                    # Level midpoint position for WS candles
+                    # Midpoint reversal for WS candles
+                    enriched["mid_rev"] = ""
                     cl_ws = enriched.get("close", 0)
                     ws_lvls = sorted(
                         [(k, v) for k, v in lv.as_dict().items()
@@ -2037,68 +1959,11 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                          and k not in ("prev_high", "prev_low", "prev_close")],
                         key=lambda x: x[1])
                     ws_below = ws_above = None
-                    ws_nearest_name = ""
-                    ws_nearest_val = 0
-                    ws_nearest_dist = float("inf")
                     for nm, vl in ws_lvls:
                         if vl <= cl_ws:
                             ws_below = (nm, vl)
                         if vl >= cl_ws and ws_above is None:
                             ws_above = (nm, vl)
-                        d = abs(cl_ws - vl)
-                        if d < ws_nearest_dist:
-                            ws_nearest_dist = d
-                            ws_nearest_name = nm
-                            ws_nearest_val = vl
-                    if ws_nearest_name and ws_nearest_val > 0:
-                        dist_pct = (cl_ws - ws_nearest_val) / ws_nearest_val * 100
-                        enriched["mid_pct"] = round(dist_pct, 2)
-                        if dist_pct >= 0:
-                            ws_line1 = "%s +%.2f%%" % (ws_nearest_name, dist_pct)
-                        else:
-                            ws_line1 = "%s %.2f%%" % (ws_nearest_name, dist_pct)
-                    else:
-                        enriched["mid_pct"] = 0.0
-                        ws_line1 = "—"
-                    ws_line2 = ""
-                    if ws_below and ws_above and ws_below[0] != ws_above[0]:
-                        ws_rng = ws_above[1] - ws_below[1]
-                        if ws_rng > 0:
-                            ws_bp = (cl_ws - ws_below[1]) / ws_rng * 100
-                            ws_mid_c = round(ws_bp - 50, 0)
-                            if ws_mid_c >= 0:
-                                ws_line2 = "Mid %s-%s +%.0f" % (ws_below[0], ws_above[0], ws_mid_c)
-                            else:
-                                ws_line2 = "Mid %s-%s %.0f" % (ws_below[0], ws_above[0], ws_mid_c)
-                            enriched["mid_between"] = ws_mid_c
-                        else:
-                            enriched["mid_between"] = 0.0
-                    else:
-                        enriched["mid_between"] = 0.0
-                    enriched["mid_label"] = (ws_line1 + "\n" + ws_line2).strip() if ws_line2 else ws_line1
-                    # Mid% Buy/Sell signal for WS
-                    ws_dist = enriched.get("mid_pct", 0)
-                    ws_mid = enriched.get("mid_between", 0)
-                    ws_prev_mid = all_closed[-1].get("mid_between", 0) if all_closed else 0
-                    ws_mid_sig = ""
-                    ws_candle_down = cl_ws < enriched.get("open", cl_ws)
-                    ws_candle_up = cl_ws > enriched.get("open", cl_ws)
-                    if ws_dist < 0 and ws_mid < 0:
-                        ws_mid_sig = "🔴 SELL"
-                    elif abs(ws_dist) <= 0.20 and ws_mid > 0 and ws_candle_down:
-                        ws_mid_sig = "🔴 SELL"
-                    elif ws_mid < 0 and ws_prev_mid > ws_mid and ws_candle_down:
-                        ws_mid_sig = "🔴 SELL"
-                    elif ws_dist > 0 and ws_mid > 0:
-                        ws_mid_sig = "🟢 BUY"
-                    elif abs(ws_dist) <= 0.20 and ws_mid < 0 and ws_candle_up:
-                        ws_mid_sig = "🟢 BUY"
-                    elif ws_mid > 0 and ws_prev_mid < ws_mid and ws_candle_up:
-                        ws_mid_sig = "🟢 BUY"
-                    if ws_mid_sig:
-                        enriched["mid_label"] = enriched["mid_label"] + "\n" + ws_mid_sig
-                    # Midpoint reversal for WS candles
-                    enriched["mid_rev"] = ""
                     all_closed = state["closed_candles"]
                     # Compute between-levels pct for midpoint zone check
                     ws_in_mid = False

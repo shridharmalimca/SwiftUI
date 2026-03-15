@@ -14,9 +14,6 @@ class CandleModel {
   final int buyPressure;
   final int sellPressure;
   final String flow;
-  final double midPct;
-  final String midLabel;
-  final double midBetween;
   final String midRev;
   final String levelTag;
   final int strongScore;
@@ -40,9 +37,6 @@ class CandleModel {
     this.buyPressure = 50,
     this.sellPressure = 50,
     this.flow = '—',
-    this.midPct = 0.0,
-    this.midLabel = '—',
-    this.midBetween = 0.0,
     this.midRev = '',
     this.levelTag = '',
     this.strongScore = 0,
@@ -67,9 +61,6 @@ class CandleModel {
         buyPressure:  (j['buy_pressure'] ?? 50).toInt(),
         sellPressure: (j['sell_pressure'] ?? 50).toInt(),
         flow:         j['flow'] ?? '—',
-        midPct:       (j['mid_pct'] ?? 0).toDouble(),
-        midLabel:     j['mid_label'] ?? '—',
-        midBetween:   (j['mid_between'] ?? 0).toDouble(),
         midRev:       j['mid_rev'] ?? '',
         levelTag:     j['level_tag'] ?? '',
         strongScore:  (j['strong_score'] ?? 0).toInt(),

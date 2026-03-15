@@ -1174,7 +1174,7 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             vol_ok = vol not in ("—", "Low Vol")
             candle_down = cl < c.get("open", cl)
             candle_up = cl > c.get("open", cl)
-            near_level = abs(dist) <= 0.10
+            near_level = abs(dist) <= 0.20
             # Previous candle's mid_between for midpoint rejection detection
             prev_btwn = candles[i - 1].get("mid_between", 50) if i > 0 else 50
             if btwn >= 80 and near_level:
@@ -2082,7 +2082,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     ws_mid_sig = ""
                     ws_candle_down = cl_ws < enriched.get("open", cl_ws)
                     ws_candle_up = cl_ws > enriched.get("open", cl_ws)
-                    ws_near = abs(ws_dist) <= 0.10
+                    ws_near = abs(ws_dist) <= 0.20
                     ws_prev_btwn = all_closed[-1].get("mid_between", 50) if all_closed else 50
                     if ws_btwn >= 80 and ws_near:
                         ws_mid_sig = "🔴 SELL"

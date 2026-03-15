@@ -1164,26 +1164,26 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             c["mid_label"] = (line1 + "\n" + line2).strip() if line2 else line1
 
             # Mid% Buy/Sell signal
-            # Sell: price below nearest level (dist < 0) + near upper level of band (btwn >= 80)
-            #   = price approaching resistance from below but failing/dropping
-            # Buy: price above nearest level (dist > 0) + near lower level of band (btwn <= 20)
-            #   = price approaching support from above but holding/rising
+            # Sell:
+            #   1. Near upper level (btwn >= 80) and dropping (dist < 0) = resistance rejection
+            #   2. Below midpoint (btwn < 25) + vol ok + candle dropping = continuation sell
+            # Buy:
+            #   1. Near lower level (btwn <= 20) and rising (dist > 0) = support bounce
+            #   2. Above midpoint (btwn > 75) + vol ok + candle rising = continuation buy
             mid_sig = ""
             dist = c.get("mid_pct", 0)
             btwn = c.get("mid_between", 50)
             vol = c.get("vol_signal", "—")
             vol_ok = vol not in ("—", "Low Vol")
-            # Sell: near upper level and dropping away from it
+            candle_down = cl < c.get("open", cl)  # bearish candle
+            candle_up = cl > c.get("open", cl)    # bullish candle
             if btwn >= 80 and dist < 0:
                 mid_sig = "🔴 SELL"
-            # Also sell: near lower level but positive (weak bounce) with volume
-            elif btwn <= 20 and dist >= 0.10 and vol_ok:
+            elif btwn < 25 and vol_ok and candle_down:
                 mid_sig = "🔴 SELL"
-            # Buy: near lower level and rising from it
             elif btwn <= 20 and dist > 0:
                 mid_sig = "🟢 BUY"
-            # Also buy: near upper level but negative (holding support) with volume
-            elif btwn >= 80 and dist <= -0.10 and vol_ok:
+            elif btwn > 75 and vol_ok and candle_up:
                 mid_sig = "🟢 BUY"
             if mid_sig:
                 c["mid_label"] = c["mid_label"] + "\n" + mid_sig
@@ -2074,13 +2074,15 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     ws_vol = enriched.get("vol_signal", "—")
                     ws_vol_ok = ws_vol not in ("—", "Low Vol")
                     ws_mid_sig = ""
+                    ws_candle_down = cl_ws < enriched.get("open", cl_ws)
+                    ws_candle_up = cl_ws > enriched.get("open", cl_ws)
                     if ws_btwn >= 80 and ws_dist < 0:
                         ws_mid_sig = "🔴 SELL"
-                    elif ws_btwn <= 20 and ws_dist >= 0.10 and ws_vol_ok:
+                    elif ws_btwn < 25 and ws_vol_ok and ws_candle_down:
                         ws_mid_sig = "🔴 SELL"
                     elif ws_btwn <= 20 and ws_dist > 0:
                         ws_mid_sig = "🟢 BUY"
-                    elif ws_btwn >= 80 and ws_dist <= -0.10 and ws_vol_ok:
+                    elif ws_btwn > 75 and ws_vol_ok and ws_candle_up:
                         ws_mid_sig = "🟢 BUY"
                     if ws_mid_sig:
                         enriched["mid_label"] = enriched["mid_label"] + "\n" + ws_mid_sig

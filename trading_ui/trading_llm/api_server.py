@@ -1196,10 +1196,10 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
 
             # Reversal: approached from below (buy move), current candle reverses down
             if approached_from_below and cur_bearish:
-                c["mid_rev"] = "🔴 MID SELL %s-%s" % (below[0], above[0])
+                c["mid_rev"] = "🔴 Sell Rev %s-%s" % (below[0], above[0])
             # Reversal: approached from above (sell move), current candle reverses up
             elif approached_from_above and cur_bullish:
-                c["mid_rev"] = "🟢 MID BUY %s-%s" % (below[0], above[0])
+                c["mid_rev"] = "🟢 Buy Rev %s-%s" % (below[0], above[0])
 
         for i, c in enumerate(candles):
             oi_now = c.get("oi", 0)
@@ -1898,9 +1898,9 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                         if prev_ws_cl > cl_ws: fc += 1
                         elif prev_ws_cl < cl_ws: rc += 1
                         if rc > fc and cl_ws < prev_ws_cl and ws_below:
-                            enriched["mid_rev"] = "🔴 MID SELL %s-%s" % (ws_below[0], ws_above[0])
+                            enriched["mid_rev"] = "🔴 Sell Rev %s-%s" % (ws_below[0], ws_above[0])
                         elif fc > rc and cl_ws > prev_ws_cl and ws_above:
-                            enriched["mid_rev"] = "🟢 MID BUY %s-%s" % (ws_below[0], ws_above[0])
+                            enriched["mid_rev"] = "🟢 Buy Rev %s-%s" % (ws_below[0], ws_above[0])
                     state["closed_candles"].append(enriched)
                     candle_event = {"type": "candle_close", "candle": enriched}
                     asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(candle_event)), loop)

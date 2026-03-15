@@ -527,7 +527,7 @@ class _StrategyViewState extends State<StrategyView> {
           _cell('${c.sellPressure}%',          52, color: sellColor, bold: c.sellPressure >= 60),
           _cell(c.volSignal,                   100, color: volColor),
           _cell(c.flow,                        120, color: flowColor, bold: !c.flow.contains('—')),
-          _cell(c.midLabel,                     100, color: c.midPct >= 40 && c.midPct <= 60 ? Colors.amber : c.midPct < 15 || c.midPct > 85 ? const Color(0xFF00C897) : Colors.white54, bold: c.midPct >= 40 && c.midPct <= 60),
+          _cell(c.midLabel,                     100, color: c.midPct > 0 ? const Color(0xFF00C897) : c.midPct < 0 ? const Color(0xFFFF5252) : Colors.white54, bold: c.midPct.abs() < 0.1),
           _cell(c.midRev,                       130, color: c.midRev.contains('Sell') ? const Color(0xFFFF5252) : c.midRev.contains('Buy') ? const Color(0xFF00C897) : Colors.white38, bold: c.midRev.isNotEmpty),
           _cell(c.levelTag,                     120, color: c.levelTag.contains('Fresh') ? const Color(0xFF00C897) : c.levelTag.contains('Flip') ? Colors.amber : c.levelTag.contains('Weak') ? const Color(0xFFFF5252) : Colors.white54, bold: c.levelTag.isNotEmpty),
           _cell(c.oiSignal,                    130, color: oiColor, bold: !c.oiSignal.contains('—')),

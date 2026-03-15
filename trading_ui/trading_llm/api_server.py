@@ -1119,26 +1119,49 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
         for i, c in enumerate(candles):
             cl = c.get("close", 0)
             prev_cl = candles[i - 1].get("close", 0) if i > 0 else cl
-            # Find nearest level
+            # Find nearest level + surrounding levels
             nearest_name = ""
             nearest_val = 0
             nearest_dist = float("inf")
+            below = above = None
             for name, val in sorted_lvls:
                 d = abs(cl - val)
                 if d < nearest_dist:
                     nearest_dist = d
                     nearest_name = name
                     nearest_val = val
+                if val <= cl:
+                    below = (name, val)
+                if val >= cl and above is None:
+                    above = (name, val)
+            # Line 1: distance from nearest level
             if nearest_name and nearest_val > 0:
                 dist_pct = (cl - nearest_val) / nearest_val * 100
                 if dist_pct >= 0:
-                    c["mid_label"] = "%s +%.2f%%" % (nearest_name, dist_pct)
+                    line1 = "%s +%.2f%%" % (nearest_name, dist_pct)
                 else:
-                    c["mid_label"] = "%s %.2f%%" % (nearest_name, dist_pct)
+                    line1 = "%s %.2f%%" % (nearest_name, dist_pct)
                 c["mid_pct"] = round(dist_pct, 2)
             else:
+                line1 = "—"
                 c["mid_pct"] = 0.0
-                c["mid_label"] = "—"
+            # Line 2: position between surrounding levels relative to midpoint
+            if below and above and below[0] != above[0]:
+                rng = above[1] - below[1]
+                if rng > 0:
+                    between_pct = (cl - below[1]) / rng * 100
+                    if between_pct >= 50:
+                        line2 = "Mid %s-%s ↑%.0f%%" % (below[0], above[0], between_pct)
+                    else:
+                        line2 = "Mid %s-%s ↓%.0f%%" % (below[0], above[0], between_pct)
+                    c["mid_between"] = round(between_pct, 0)
+                else:
+                    line2 = ""
+                    c["mid_between"] = 50.0
+            else:
+                line2 = ""
+                c["mid_between"] = 0.0
+            c["mid_label"] = (line1 + "\n" + line2).strip() if line2 else line1
 
         # Midpoint reversal detection
         # Track approach direction and flag reversals at midpoint zone
@@ -1999,12 +2022,27 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                         dist_pct = (cl_ws - ws_nearest_val) / ws_nearest_val * 100
                         enriched["mid_pct"] = round(dist_pct, 2)
                         if dist_pct >= 0:
-                            enriched["mid_label"] = "%s +%.2f%%" % (ws_nearest_name, dist_pct)
+                            ws_line1 = "%s +%.2f%%" % (ws_nearest_name, dist_pct)
                         else:
-                            enriched["mid_label"] = "%s %.2f%%" % (ws_nearest_name, dist_pct)
+                            ws_line1 = "%s %.2f%%" % (ws_nearest_name, dist_pct)
                     else:
                         enriched["mid_pct"] = 0.0
-                        enriched["mid_label"] = "—"
+                        ws_line1 = "—"
+                    ws_line2 = ""
+                    if ws_below and ws_above and ws_below[0] != ws_above[0]:
+                        ws_rng = ws_above[1] - ws_below[1]
+                        if ws_rng > 0:
+                            ws_bp = (cl_ws - ws_below[1]) / ws_rng * 100
+                            if ws_bp >= 50:
+                                ws_line2 = "Mid %s-%s ↑%.0f%%" % (ws_below[0], ws_above[0], ws_bp)
+                            else:
+                                ws_line2 = "Mid %s-%s ↓%.0f%%" % (ws_below[0], ws_above[0], ws_bp)
+                            enriched["mid_between"] = round(ws_bp, 0)
+                        else:
+                            enriched["mid_between"] = 50.0
+                    else:
+                        enriched["mid_between"] = 0.0
+                    enriched["mid_label"] = (ws_line1 + "\n" + ws_line2).strip() if ws_line2 else ws_line1
                     # Midpoint reversal for WS candles
                     enriched["mid_rev"] = ""
                     all_closed = state["closed_candles"]

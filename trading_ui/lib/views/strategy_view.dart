@@ -1116,9 +1116,13 @@ class _StrategyViewState extends State<StrategyView> {
                     DataColumn(label: Text('Exit')),
                   ],
                   rows: vm.stepTrades.map((t) {
-                    final pnl = (t['pnl'] ?? 0.0) as double;
-                    final pnlTotal = (t['pnl_total'] ?? 0.0) as double;
-                    final margin = (t['margin'] ?? 0.0) as double;
+                    final pnl = (t['pnl'] as num?)?.toDouble() ?? 0.0;
+                    final pnlTotal = (t['pnl_total'] as num?)?.toDouble() ?? 0.0;
+                    final margin = (t['margin'] as num?)?.toDouble() ?? 0.0;
+                    final entryPrice = (t['entry_price'] as num?)?.toDouble() ?? 0.0;
+                    final curPrice = (t['current_price'] as num?)?.toDouble() ?? 0.0;
+                    final tpPrice = (t['tp_price'] as num?)?.toDouble() ?? 0.0;
+                    final slPrice = (t['sl_price'] as num?)?.toDouble() ?? 0.0;
                     final pnlColor = pnl > 0
                         ? const Color(0xFF00C897)
                         : (pnl < 0 ? Colors.redAccent : Colors.white54);
@@ -1128,10 +1132,10 @@ class _StrategyViewState extends State<StrategyView> {
                         : const Color(0xFF00C897);
                     return DataRow(cells: [
                       DataCell(Text(t['action'] ?? '', style: TextStyle(color: actionColor, fontSize: 10, fontWeight: FontWeight.bold))),
-                      DataCell(Text('₹${(t['entry_price'] as double).toStringAsFixed(1)}', style: const TextStyle(color: Colors.white70, fontSize: 10))),
-                      DataCell(Text('₹${(t['current_price'] as double).toStringAsFixed(1)}', style: TextStyle(color: pnlColor, fontSize: 10))),
-                      DataCell(Text('₹${(t['tp_price'] as double).toStringAsFixed(1)}', style: const TextStyle(color: Color(0xFF00C897), fontSize: 10))),
-                      DataCell(Text('₹${(t['sl_price'] as double).toStringAsFixed(1)}', style: const TextStyle(color: Colors.redAccent, fontSize: 10))),
+                      DataCell(Text('₹${entryPrice.toStringAsFixed(1)}', style: const TextStyle(color: Colors.white70, fontSize: 10))),
+                      DataCell(Text('₹${curPrice.toStringAsFixed(1)}', style: TextStyle(color: pnlColor, fontSize: 10))),
+                      DataCell(Text('₹${tpPrice.toStringAsFixed(1)}', style: const TextStyle(color: Color(0xFF00C897), fontSize: 10))),
+                      DataCell(Text('₹${slPrice.toStringAsFixed(1)}', style: const TextStyle(color: Colors.redAccent, fontSize: 10))),
                       DataCell(Text(margin > 0 ? '₹${margin.toStringAsFixed(0)}' : '—', style: const TextStyle(color: Colors.amber, fontSize: 10))),
                       DataCell(Text('${pnl >= 0 ? "+" : ""}${pnl.toStringAsFixed(1)}', style: TextStyle(color: pnlColor, fontSize: 10, fontWeight: FontWeight.w600))),
                       DataCell(Text('${pnlTotal >= 0 ? "+" : ""}₹${pnlTotal.toStringAsFixed(0)}', style: TextStyle(color: pnlColor, fontSize: 10, fontWeight: FontWeight.bold))),

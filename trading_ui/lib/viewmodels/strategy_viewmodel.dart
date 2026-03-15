@@ -282,17 +282,15 @@ class StrategyViewModel extends ChangeNotifier {
     if (_stepIndex < _candles.length) {
       final candle = _candles[_stepIndex];
       final action = candle.tradeAction;
-      final openTrade = _stepTrades.cast<Map<String, dynamic>?>().firstWhere(
-        (t) => t!['status'] == 'OPEN', orElse: () => null);
-      final openType = openTrade != null ? openTrade['option_type'] : null;
 
-      // Determine if we should enter
       // SELL signal → Sell CE; BUY signal → Sell PE
       final wantType = action == 'SELL' ? 'CE' : (action == 'BUY' ? 'PE' : null);
 
-      if (wantType != null && openType == wantType) {
-        // Same direction already open — skip
-      } else if (wantType != null) {
+      // Check if same type already open
+      final hasSameOpen = wantType != null && _stepTrades.any(
+        (t) => t['status'] == 'OPEN' && t['option_type'] == wantType);
+
+      if (wantType != null && !hasSameOpen) {
         // Open new trade (opposite open trade stays — user closes manually)
         if (wantType == 'CE') {
           final cePrice = (sc['ce_open'] as num?)?.toDouble() ?? 0.0;

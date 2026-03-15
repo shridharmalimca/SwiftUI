@@ -992,31 +992,61 @@ def _strong_signal(c: dict, prev: dict = None, lv = None) -> tuple:
 
 
 def _trade_action(candle: dict) -> str:
-    """Derive trade action from level_signal + strong_score."""
+    """Derive trade action from level_signal + strong_signal + score."""
     ls = candle.get("level_signal", "")
     score = candle.get("strong_score", 0)
     sig = candle.get("strong_signal", "")
 
-    # Sell Rej / Buy Rej + score > 36
+    is_weak = "WEAK" in sig
+    sig_dir = "SELL" if "SELL" in sig else ("BUY" if "BUY" in sig else "")
+
+    # 1. STRONG signals → direct action
+    if "STRONG SELL" in sig:
+        return "SELL"
+    if "STRONG BUY" in sig:
+        return "BUY"
+
+    # 2. Non-weak Sell/Buy with score > 36 → direct action
+    if not is_weak and sig_dir == "SELL" and score > 36:
+        return "SELL"
+    if not is_weak and sig_dir == "BUY" and score > 36:
+        return "BUY"
+
+    # --- Only WEAK or neutral signals reach here ---
+
+    # 3. Rej Fail: follow level direction when score > 36
+    if "Rej Fail" in ls and score > 36:
+        if "SELL" in ls:
+            return "SELL"
+        if "BUY" in ls:
+            return "BUY"
+
+    # 4. Weak agreement at Rej level = trap → opposite action
+    if "Buy Rej" in ls and is_weak and sig_dir == "BUY" and score > 36:
+        return "SELL"
+    if "Sell Rej" in ls and is_weak and sig_dir == "SELL" and score > 36:
+        return "BUY"
+
+    # 5. Sell/Buy Rej remaining weak cases (disagrees or neutral)
     if "Sell Rej" in ls and score > 36:
         return "SELL"
     if "Buy Rej" in ls and score > 36:
         return "BUY"
 
-    # False BO / False BD + score > 30
+    # 6. False BO / False BD + score > 30
     if "False BO" in ls and score > 30:
         return "SELL"
     if "False BD" in ls and score > 30:
         return "BUY"
 
-    # Breakdown / Breakout + score > 36
+    # 7. Breakdown / Breakout + score > 36
     if "Breakdown" in ls and "False" not in ls and score > 36:
         return "SELL"
     if "Breakout" in ls and "False" not in ls and score > 36:
         return "BUY"
 
-    # Weak signals below 35 → HOLD
-    if score < 35 and ("WEAK" in sig):
+    # 8. Weak signals below 35 → HOLD
+    if score < 35 and is_weak:
         return "HOLD"
 
     return ""

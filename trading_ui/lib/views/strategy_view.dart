@@ -17,7 +17,6 @@ class _StrategyViewState extends State<StrategyView> {
   final _tpCtrl = TextEditingController(text: '50');
   final _slCtrl = TextEditingController(text: '30');
   final _lotsCtrl = TextEditingController(text: '1');
-  final _dateCtrl = TextEditingController();
   int? _expandedIdx;
 
   @override
@@ -26,7 +25,6 @@ class _StrategyViewState extends State<StrategyView> {
     _tpCtrl.dispose();
     _slCtrl.dispose();
     _lotsCtrl.dispose();
-    _dateCtrl.dispose();
     super.dispose();
   }
 
@@ -161,13 +159,17 @@ class _StrategyViewState extends State<StrategyView> {
             const Spacer(),
             // Action buttons
             _actionBtn('Load', Icons.refresh, const Color(0xFF387ADF),
-                () { vm.setSymbol(_symbolCtrl.text.trim()); vm.loadCandles(); }),
+                () {
+                  vm.setSymbol(_symbolCtrl.text.trim());
+                  vm.loadCandles();
+                  context.read<TradeViewModel>().setIndex(_symbolCtrl.text.trim().toUpperCase());
+                }),
             const SizedBox(width: 8),
             if (vm.liveActive)
               _actionBtn('Stop Live', Icons.stop, Colors.red.shade700, vm.stopLive)
             else
               _actionBtn('Go Live', Icons.stream, const Color(0xFF00C897),
-                  () { vm.setSymbol(_symbolCtrl.text.trim()); vm.startLive(); }),
+                  () { vm.setSymbol(_symbolCtrl.text.trim()); vm.clearDate(); vm.startLive(); }),
           ],
         ),
       );
@@ -749,6 +751,11 @@ class _StrategyViewState extends State<StrategyView> {
 
   Widget _buildTradeConfigCard(TradeViewModel tvm) {
     final cfg = tvm.config;
+    final vm = context.read<StrategyViewModel>();
+    // Sync trade index with strategy symbol
+    if (tvm.selectedIndex != vm.symbol) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => tvm.setIndex(vm.symbol));
+    }
     return Container(
       color: const Color(0xFF0F0F1E),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -758,13 +765,8 @@ class _StrategyViewState extends State<StrategyView> {
           children: [
             const Icon(Icons.swap_vert, color: Color(0xFF387ADF), size: 16),
             const SizedBox(width: 8),
-            // Index
-            _tradeDropdown(
-              label: 'Index',
-              value: tvm.selectedIndex,
-              items: cfg?.availableIndices ?? ['NIFTY'],
-              onChanged: (v) => tvm.setIndex(v!),
-            ),
+            // Show current symbol (read-only chip)
+            _tradeChip(vm.symbol, const Color(0xFF387ADF)),
             const SizedBox(width: 10),
             // Expiry
             _tradeDropdown(
@@ -808,28 +810,7 @@ class _StrategyViewState extends State<StrategyView> {
             if (tvm.peStrikes.isNotEmpty)
               _tradeSellBtn(tvm, tvm.peStrikes.last, 'PE'),
             const SizedBox(width: 10),
-            // Simulate
-            SizedBox(
-              width: 90, height: 28,
-              child: TextField(
-                controller: _dateCtrl,
-                style: const TextStyle(color: Colors.white, fontSize: 10),
-                decoration: InputDecoration(
-                  hintText: 'YYYY-MM-DD',
-                  hintStyle: const TextStyle(color: Colors.white30, fontSize: 10),
-                  filled: true,
-                  fillColor: const Color(0xFF16213E),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(4),
-                      borderSide: const BorderSide(color: Color(0xFF2D3561))),
-                  enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(4),
-                      borderSide: const BorderSide(color: Color(0xFF2D3561))),
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
+            // Simulate using strategy date
             if (tvm.ceStrikes.isNotEmpty)
               _tradeSimBtn(tvm, tvm.ceStrikes.last, 'CE'),
             const SizedBox(width: 4),
@@ -937,10 +918,14 @@ class _StrategyViewState extends State<StrategyView> {
   }
 
   Widget _tradeSimBtn(TradeViewModel tvm, StrikeInfo si, String type) {
+    final vm = context.read<StrategyViewModel>();
+    final dateStr = vm.selectedDate != null
+        ? '${vm.selectedDate!.year}-${vm.selectedDate!.month.toString().padLeft(2, '0')}-${vm.selectedDate!.day.toString().padLeft(2, '0')}'
+        : '';
     return InkWell(
       onTap: tvm.placingTrade
           ? null
-          : () => tvm.simulateTrade(si.strike, type, date: _dateCtrl.text.trim()),
+          : () => tvm.simulateTrade(si.strike, type, date: dateStr),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
         decoration: BoxDecoration(

@@ -1177,11 +1177,11 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             vol_ok = vol not in ("—", "Low Vol")
             candle_down = cl < c.get("open", cl)
             candle_up = cl > c.get("open", cl)
-            if btwn >= 80 and dist >= 0.1:
+            if btwn >= 80 and dist <= -0.50:
                 mid_sig = "🔴 SELL"
             elif btwn < 25 and vol_ok and candle_down:
                 mid_sig = "🔴 SELL"
-            elif btwn <= 20 and dist <= -0.1:
+            elif btwn <= 20 and dist >= 0.50:
                 mid_sig = "🟢 BUY"
             elif btwn > 75 and vol_ok and candle_up:
                 mid_sig = "🟢 BUY"
@@ -2076,11 +2076,11 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     ws_mid_sig = ""
                     ws_candle_down = cl_ws < enriched.get("open", cl_ws)
                     ws_candle_up = cl_ws > enriched.get("open", cl_ws)
-                    if ws_btwn >= 80 and ws_dist >= 0.1:
+                    if ws_btwn >= 80 and ws_dist <= -0.50:
                         ws_mid_sig = "🔴 SELL"
                     elif ws_btwn < 25 and ws_vol_ok and ws_candle_down:
                         ws_mid_sig = "🔴 SELL"
-                    elif ws_btwn <= 20 and ws_dist <= -0.1:
+                    elif ws_btwn <= 20 and ws_dist >= 0.50:
                         ws_mid_sig = "🟢 BUY"
                     elif ws_btwn > 75 and ws_vol_ok and ws_candle_up:
                         ws_mid_sig = "🟢 BUY"

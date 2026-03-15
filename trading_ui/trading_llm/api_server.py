@@ -1110,46 +1110,35 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
                     c["trend"] = "FLAT"
 
         # OI activity classification (price + OI change) — must run BEFORE strong signal
-        # Swing retracement % — track swing highs/lows and measure pullback
-        swing_high = 0.0
-        swing_low = float('inf')
-        swing_high_idx = 0
-        swing_low_idx = 0
-        for i, c in enumerate(candles):
-            h = c.get("high", 0)
-            l = c.get("low", 0)
+        # Level midpoint position — where is close between two Camarilla levels
+        sorted_lvls = sorted(
+            [(k, v) for k, v in lv.as_dict().items()
+             if isinstance(v, (int, float)) and v > 0
+             and k not in ("prev_high", "prev_low", "prev_close")],
+            key=lambda x: x[1])
+        for c in candles:
             cl = c.get("close", 0)
-            opn = c.get("open", 0)
-            if h >= swing_high:
-                swing_high = h
-                swing_high_idx = i
-            if l <= swing_low:
-                swing_low = l
-                swing_low_idx = i
-
-            if i == 0:
-                c["retrace_pct"] = 0.0
-                c["retrace_label"] = "—"
-                continue
-
-            is_bearish = cl < opn
-            is_bullish = cl > opn
-
-            # Retracement from swing high (bearish candle pulling back from top)
-            if is_bearish and swing_high > 0 and swing_high_idx < i:
-                drop = swing_high - cl
-                retrace = (drop / swing_high) * 100 if swing_high > 0 else 0
-                c["retrace_pct"] = round(retrace, 2)
-                c["retrace_label"] = "↓ %.2f%%" % retrace
-            # Retracement from swing low (bullish candle bouncing from bottom)
-            elif is_bullish and swing_low < float('inf') and swing_low_idx < i:
-                bounce = cl - swing_low
-                retrace = (bounce / swing_low) * 100 if swing_low > 0 else 0
-                c["retrace_pct"] = round(retrace, 2)
-                c["retrace_label"] = "↑ %.2f%%" % retrace
+            below = above = None
+            for name, val in sorted_lvls:
+                if val <= cl:
+                    below = (name, val)
+                if val >= cl and above is None:
+                    above = (name, val)
+            if below and above and below[0] != above[0]:
+                rng = above[1] - below[1]
+                if rng > 0:
+                    pct = (cl - below[1]) / rng * 100
+                    c["mid_pct"] = round(pct, 0)
+                    if cl > (below[1] + above[1]) / 2:
+                        c["mid_label"] = "%s ↓%.0f%%" % (above[0], 100 - pct)
+                    else:
+                        c["mid_label"] = "%s ↑%.0f%%" % (below[0], pct)
+                else:
+                    c["mid_pct"] = 50.0
+                    c["mid_label"] = "—"
             else:
-                c["retrace_pct"] = 0.0
-                c["retrace_label"] = "—"
+                c["mid_pct"] = 0.0
+                c["mid_label"] = "—"
 
         for i, c in enumerate(candles):
             oi_now = c.get("oi", 0)
@@ -1807,27 +1796,34 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     score, label = _strong_signal(enriched, prev=prev_enriched, lv=lv)
                     enriched["strong_score"] = score
                     enriched["strong_signal"] = label
-                    # Swing retracement for WS candles
-                    cl = enriched.get("close", 0)
-                    opn = enriched.get("open", 0)
-                    all_c = state["closed_candles"]
-                    if all_c:
-                        sw_h = max(cc.get("high", 0) for cc in all_c)
-                        sw_l = min(cc.get("low", float('inf')) for cc in all_c)
-                        if cl < opn and sw_h > 0:
-                            rt = (sw_h - cl) / sw_h * 100
-                            enriched["retrace_pct"] = round(rt, 2)
-                            enriched["retrace_label"] = "↓ %.2f%%" % rt
-                        elif cl > opn and sw_l > 0 and sw_l < float('inf'):
-                            rt = (cl - sw_l) / sw_l * 100
-                            enriched["retrace_pct"] = round(rt, 2)
-                            enriched["retrace_label"] = "↑ %.2f%%" % rt
+                    # Level midpoint position for WS candles
+                    cl_ws = enriched.get("close", 0)
+                    ws_lvls = sorted(
+                        [(k, v) for k, v in lv.as_dict().items()
+                         if isinstance(v, (int, float)) and v > 0
+                         and k not in ("prev_high", "prev_low", "prev_close")],
+                        key=lambda x: x[1])
+                    ws_below = ws_above = None
+                    for nm, vl in ws_lvls:
+                        if vl <= cl_ws:
+                            ws_below = (nm, vl)
+                        if vl >= cl_ws and ws_above is None:
+                            ws_above = (nm, vl)
+                    if ws_below and ws_above and ws_below[0] != ws_above[0]:
+                        ws_rng = ws_above[1] - ws_below[1]
+                        if ws_rng > 0:
+                            ws_pct = (cl_ws - ws_below[1]) / ws_rng * 100
+                            enriched["mid_pct"] = round(ws_pct, 0)
+                            if cl_ws > (ws_below[1] + ws_above[1]) / 2:
+                                enriched["mid_label"] = "%s ↓%.0f%%" % (ws_above[0], 100 - ws_pct)
+                            else:
+                                enriched["mid_label"] = "%s ↑%.0f%%" % (ws_below[0], ws_pct)
                         else:
-                            enriched["retrace_pct"] = 0.0
-                            enriched["retrace_label"] = "—"
+                            enriched["mid_pct"] = 50.0
+                            enriched["mid_label"] = "—"
                     else:
-                        enriched["retrace_pct"] = 0.0
-                        enriched["retrace_label"] = "—"
+                        enriched["mid_pct"] = 0.0
+                        enriched["mid_label"] = "—"
                     state["closed_candles"].append(enriched)
                     candle_event = {"type": "candle_close", "candle": enriched}
                     asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(candle_event)), loop)

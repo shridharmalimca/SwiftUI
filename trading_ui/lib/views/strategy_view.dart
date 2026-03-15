@@ -287,7 +287,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  const cols = ['Time', 'Close', 'Buy%', 'Sell%', 'Vol', 'Flow', 'OI Activity', 'Trend', 'Zone', 'Signal', 'Final', 'Reason'];
+  const cols = ['Time', 'Close', 'Buy%', 'Sell%', 'Vol', 'Flow', 'Retrace%', 'OI Activity', 'Trend', 'Zone', 'Signal', 'Final', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -527,6 +527,7 @@ class _StrategyViewState extends State<StrategyView> {
           _cell('${c.sellPressure}%',          52, color: sellColor, bold: c.sellPressure >= 60),
           _cell(c.volSignal,                   100, color: volColor),
           _cell(c.flow,                        120, color: flowColor, bold: !c.flow.contains('—')),
+          _cell(c.retraceLabel,                 80, color: c.retraceLabel.startsWith('↓') ? const Color(0xFFFF5252) : c.retraceLabel.startsWith('↑') ? const Color(0xFF00C897) : Colors.white38, bold: c.retracePct >= 0.5),
           _cell(c.oiSignal,                    130, color: oiColor, bold: !c.oiSignal.contains('—')),
           SizedBox(width: 52, child: Text(trendIcon,
               style: TextStyle(color: trendColor, fontSize: 13))),

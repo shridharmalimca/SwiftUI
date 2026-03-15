@@ -1014,12 +1014,12 @@ def _trade_action(candle: dict) -> str:
 
     # --- Only WEAK or neutral signals reach here ---
 
-    # 3. Rej Fail: follow level direction when score > 36
+    # 3. Rej Fail: rejection failed → opposite direction wins
     if "Rej Fail" in ls and score > 36:
         if "SELL" in ls:
-            return "SELL"
-        if "BUY" in ls:
             return "BUY"
+        if "BUY" in ls:
+            return "SELL"
 
     # 4. Weak agreement at Rej level → follow direction
     if "Sell Rej" in ls and is_weak and sig_dir == "SELL" and score > 36:

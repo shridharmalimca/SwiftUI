@@ -1194,11 +1194,33 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             cur_bearish = cl < prev_cl and cl < opn  # current candle is bearish
             cur_bullish = cl > prev_cl and cl > opn  # current candle is bullish
 
+            # Count consecutive candles (including current) that closed on the
+            # same side of the midpoint within the SAME level band.
+            # Reversal only valid if 1-2 candles crossed — fresh reversal.
+            mid_val = (below[1] + above[1]) / 2
+            consec_above = 0
+            consec_below = 0
+            for k in range(i, max(i - 5, -1), -1):
+                kc = candles[k].get("close", 0)
+                # Must be in the same level band
+                if kc < below[1] or kc > above[1]:
+                    break
+                if kc >= mid_val:
+                    if consec_below > 0:
+                        break
+                    consec_above += 1
+                else:
+                    if consec_above > 0:
+                        break
+                    consec_below += 1
+
             # Reversal: approached from below (buy move), current candle reverses down
-            if approached_from_below and cur_bearish:
+            # Only valid if ≤2 candles closed above midpoint (fresh cross)
+            if approached_from_below and cur_bearish and 1 <= consec_above <= 2:
                 c["mid_rev"] = "🔴 Sell Rev %s-%s" % (below[0], above[0])
             # Reversal: approached from above (sell move), current candle reverses up
-            elif approached_from_above and cur_bullish:
+            # Only valid if ≤2 candles closed below midpoint (fresh cross)
+            elif approached_from_above and cur_bullish and 1 <= consec_below <= 2:
                 c["mid_rev"] = "🟢 Buy Rev %s-%s" % (below[0], above[0])
 
         for i, c in enumerate(candles):
@@ -1897,9 +1919,26 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                         fc = sum(1 for j in range(len(lb) - 1) if lb[j+1].get("close",0) < lb[j].get("close",0))
                         if prev_ws_cl > cl_ws: fc += 1
                         elif prev_ws_cl < cl_ws: rc += 1
-                        if rc > fc and cl_ws < prev_ws_cl and ws_below:
+                        # Count consecutive candles on same side of midpoint (fresh cross filter)
+                        ws_mid_val = (ws_below[1] + ws_above[1]) / 2
+                        ws_consec_above = 0
+                        ws_consec_below = 0
+                        check_candles = all_closed[-5:] + [enriched]
+                        for wk in range(len(check_candles) - 1, -1, -1):
+                            wkc = check_candles[wk].get('close', 0)
+                            if wkc < ws_below[1] or wkc > ws_above[1]:
+                                break
+                            if wkc >= ws_mid_val:
+                                if ws_consec_below > 0:
+                                    break
+                                ws_consec_above += 1
+                            else:
+                                if ws_consec_above > 0:
+                                    break
+                                ws_consec_below += 1
+                        if rc > fc and cl_ws < prev_ws_cl and ws_below and 1 <= ws_consec_above <= 2:
                             enriched["mid_rev"] = "🔴 Sell Rev %s-%s" % (ws_below[0], ws_above[0])
-                        elif fc > rc and cl_ws > prev_ws_cl and ws_above:
+                        elif fc > rc and cl_ws > prev_ws_cl and ws_above and 1 <= ws_consec_below <= 2:
                             enriched["mid_rev"] = "🟢 Buy Rev %s-%s" % (ws_below[0], ws_above[0])
                     state["closed_candles"].append(enriched)
                     candle_event = {"type": "candle_close", "candle": enriched}

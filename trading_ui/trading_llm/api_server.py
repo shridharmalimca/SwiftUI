@@ -712,15 +712,16 @@ def simulate_trades(body: PlaceTradeRequest, date: str = ""):
 
 class StepTradesRequest(BaseModel):
     underlying: str = "NIFTY"
-    expiry: str
-    strike_ce: int
-    strike_pe: int
+    expiry: Optional[str] = None
+    strike_ce: int = 0
+    strike_pe: int = 0
     exchange: str = "NFO"
     interval: int = 15
     date: Optional[str] = None
     lots: int = 1
     tp_pct: float = 50.0
     sl_pct: float = 30.0
+    otm_level: int = 3
 
 
 @app.post("/candles/{symbol}/step-trades")
@@ -730,11 +731,10 @@ def step_trades(symbol: str, body: StepTradesRequest):
     try:
         kite = _kite()
         instruments = _get_nfo_instruments()
-        exp_date = datetime.date.fromisoformat(body.expiry)
         date_str = body.date or datetime.date.today().isoformat()
         interval_str = f"{body.interval}minute"
 
-        # Get underlying candles (reuse existing endpoint logic)
+        # Get underlying candles
         if body.exchange.upper() == "NFO" and not any(c.isdigit() for c in symbol):
             fut = get_near_month_futures(kite, symbol)
             tok = fut["instrument_token"]
@@ -746,13 +746,39 @@ def step_trades(symbol: str, body: StepTradesRequest):
         if not raw:
             return {"candles": [], "message": "No data"}
 
+        # Auto-detect expiry if not provided: nearest expiry >= date
+        if body.expiry:
+            exp_date = datetime.date.fromisoformat(body.expiry)
+        else:
+            ref_date = datetime.date.fromisoformat(date_str)
+            expiries = sorted({
+                inst["expiry"] for inst in instruments
+                if inst["name"].upper() == symbol.upper()
+                and inst["instrument_type"] == "CE"
+                and inst["expiry"] >= ref_date
+            })
+            if not expiries:
+                return {"candles": [], "message": "No expiry found for date"}
+            exp_date = expiries[0]
+
+        # Auto-compute strikes from first candle if not provided
+        strike_ce = body.strike_ce
+        strike_pe = body.strike_pe
+        if strike_ce == 0 or strike_pe == 0:
+            spot = raw[0].get("close", 0) or raw[0].get("open", 0)
+            gap = _strike_gap(symbol)
+            atm = round(spot / gap) * gap
+            otm = body.otm_level
+            strike_ce = atm + gap * otm
+            strike_pe = atm - gap * otm
+
         # Find CE and PE option instruments
         target_ce = target_pe = None
         for inst in instruments:
             if inst["name"].upper() == symbol.upper() and inst["expiry"] == exp_date:
-                if inst["instrument_type"] == "CE" and inst["strike"] == body.strike_ce:
+                if inst["instrument_type"] == "CE" and inst["strike"] == strike_ce:
                     target_ce = inst
-                elif inst["instrument_type"] == "PE" and inst["strike"] == body.strike_pe:
+                elif inst["instrument_type"] == "PE" and inst["strike"] == strike_pe:
                     target_pe = inst
 
         # Fetch option historical data
@@ -805,8 +831,9 @@ def step_trades(symbol: str, body: StepTradesRequest):
 
         return {
             "candles": result,
-            "strike_ce": body.strike_ce,
-            "strike_pe": body.strike_pe,
+            "strike_ce": strike_ce,
+            "strike_pe": strike_pe,
+            "expiry": exp_date.isoformat(),
             "lot_size": lot_size,
             "ce_symbol": target_ce["tradingsymbol"] if target_ce else "",
             "pe_symbol": target_pe["tradingsymbol"] if target_pe else "",

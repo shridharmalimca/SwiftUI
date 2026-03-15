@@ -235,12 +235,21 @@ class StrategyViewModel extends ChangeNotifier {
     for (final t in _stepTrades) {
       if (t['status'] != 'OPEN') continue;
       final isCall = t['option_type'] == 'CE';
-      final curPrice = isCall ? (sc['ce_close'] ?? 0.0) : (sc['pe_close'] ?? 0.0);
-      final hi = isCall ? (sc['ce_high'] ?? 0.0) : (sc['pe_high'] ?? 0.0);
-      final lo = isCall ? (sc['ce_low'] ?? 0.0) : (sc['pe_low'] ?? 0.0);
-      final entry = t['entry_price'] as double;
-      final tp = t['tp_price'] as double;
-      final sl = t['sl_price'] as double;
+      final isProxy = (t['symbol'] as String).contains('proxy');
+      double curPrice, hi, lo;
+      if (isProxy) {
+        // Use underlying prices as proxy
+        curPrice = (sc['close'] as num?)?.toDouble() ?? 0.0;
+        hi = (sc['high'] as num?)?.toDouble() ?? 0.0;
+        lo = (sc['low'] as num?)?.toDouble() ?? 0.0;
+      } else {
+        curPrice = (isCall ? (sc['ce_close'] as num?) : (sc['pe_close'] as num?))?.toDouble() ?? 0.0;
+        hi = (isCall ? (sc['ce_high'] as num?) : (sc['pe_high'] as num?))?.toDouble() ?? 0.0;
+        lo = (isCall ? (sc['ce_low'] as num?) : (sc['pe_low'] as num?))?.toDouble() ?? 0.0;
+      }
+      final entry = (t['entry_price'] as num).toDouble();
+      final tp = (t['tp_price'] as num).toDouble();
+      final sl = (t['sl_price'] as num).toDouble();
 
       // SL hit (option price went above SL for sell)
       if (hi >= sl) {
@@ -278,18 +287,20 @@ class StrategyViewModel extends ChangeNotifier {
       if (action == 'SELL' && !hasOpen) {
         // Sell CE option
         final cePrice = (sc['ce_open'] as num?)?.toDouble() ?? 0.0;
-        if (cePrice > 0) {
+        final entryPrice = cePrice > 0 ? cePrice : (sc['close'] as num?)?.toDouble() ?? 0.0;
+        if (entryPrice > 0) {
           final qty = lots * _stepLotSize;
+          final isCeAvail = cePrice > 0;
           _stepTrades.add({
             'option_type': 'CE',
-            'symbol': _stepCeSymbol,
+            'symbol': isCeAvail ? _stepCeSymbol : '${_symbol}_CE(proxy)',
             'strike': _stepStrikeCe,
             'expiry': _stepExpiry,
-            'entry_price': cePrice,
-            'current_price': cePrice,
+            'entry_price': entryPrice,
+            'current_price': entryPrice,
             'exit_price': null,
-            'tp_price': (cePrice * (1 - tpPct / 100) * 100).round() / 100.0,
-            'sl_price': (cePrice * (1 + slPct / 100) * 100).round() / 100.0,
+            'tp_price': (entryPrice * (1 - tpPct / 100) * 100).round() / 100.0,
+            'sl_price': (entryPrice * (1 + slPct / 100) * 100).round() / 100.0,
             'qty': qty,
             'lots': lots,
             'pnl': 0.0,
@@ -298,26 +309,29 @@ class StrategyViewModel extends ChangeNotifier {
             'entry_time': sc['time'],
             'exit_time': null,
             'exit_reason': null,
-            'action': 'SELL $_stepStrikeCe CE',
+            'action': 'SELL $_stepStrikeCe CE${isCeAvail ? '' : '*'}',
             'margin': 0.0,
           });
-          _fetchMargin(_stepCeSymbol, qty, cePrice);
+          if (isCeAvail) _fetchMargin(_stepCeSymbol, qty, entryPrice);
+          if (!isCeAvail) _statusMsg = 'Step ${_stepIndex + 1} — CE option data N/A, using underlying proxy';
         }
       } else if (action == 'BUY' && !hasOpen) {
         // Sell PE option
         final pePrice = (sc['pe_open'] as num?)?.toDouble() ?? 0.0;
-        if (pePrice > 0) {
+        final entryPrice = pePrice > 0 ? pePrice : (sc['close'] as num?)?.toDouble() ?? 0.0;
+        if (entryPrice > 0) {
           final qty = lots * _stepLotSize;
+          final isPeAvail = pePrice > 0;
           _stepTrades.add({
             'option_type': 'PE',
-            'symbol': _stepPeSymbol,
+            'symbol': isPeAvail ? _stepPeSymbol : '${_symbol}_PE(proxy)',
             'strike': _stepStrikePe,
             'expiry': _stepExpiry,
-            'entry_price': pePrice,
-            'current_price': pePrice,
+            'entry_price': entryPrice,
+            'current_price': entryPrice,
             'exit_price': null,
-            'tp_price': (pePrice * (1 - tpPct / 100) * 100).round() / 100.0,
-            'sl_price': (pePrice * (1 + slPct / 100) * 100).round() / 100.0,
+            'tp_price': (entryPrice * (1 - tpPct / 100) * 100).round() / 100.0,
+            'sl_price': (entryPrice * (1 + slPct / 100) * 100).round() / 100.0,
             'qty': qty,
             'lots': lots,
             'pnl': 0.0,
@@ -326,10 +340,11 @@ class StrategyViewModel extends ChangeNotifier {
             'entry_time': sc['time'],
             'exit_time': null,
             'exit_reason': null,
-            'action': 'SELL $_stepStrikePe PE',
+            'action': 'SELL $_stepStrikePe PE${isPeAvail ? '' : '*'}',
             'margin': 0.0,
           });
-          _fetchMargin(_stepPeSymbol, qty, pePrice);
+          if (isPeAvail) _fetchMargin(_stepPeSymbol, qty, entryPrice);
+          if (!isPeAvail) _statusMsg = 'Step ${_stepIndex + 1} — PE option data N/A, using underlying proxy';
         }
       }
     }

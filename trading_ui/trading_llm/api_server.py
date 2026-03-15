@@ -1165,23 +1165,23 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
 
             # Mid% Buy/Sell signal
             # Sell:
-            #   1. Near upper level (btwn >= 80) and dropping (dist < 0) = resistance rejection
+            #   1. dist >= 0.1 AND btwn >= 80 (price barely above level, near top of band = weak breakout)
             #   2. Below midpoint (btwn < 25) + vol ok + candle dropping = continuation sell
             # Buy:
-            #   1. Near lower level (btwn <= 20) and rising (dist > 0) = support bounce
+            #   1. dist <= -0.1 AND btwn <= 20 (price barely below level, near bottom of band = weak breakdown)
             #   2. Above midpoint (btwn > 75) + vol ok + candle rising = continuation buy
             mid_sig = ""
             dist = c.get("mid_pct", 0)
             btwn = c.get("mid_between", 50)
             vol = c.get("vol_signal", "—")
             vol_ok = vol not in ("—", "Low Vol")
-            candle_down = cl < c.get("open", cl)  # bearish candle
-            candle_up = cl > c.get("open", cl)    # bullish candle
-            if btwn >= 80 and dist < 0:
+            candle_down = cl < c.get("open", cl)
+            candle_up = cl > c.get("open", cl)
+            if btwn >= 80 and dist >= 0.1:
                 mid_sig = "🔴 SELL"
             elif btwn < 25 and vol_ok and candle_down:
                 mid_sig = "🔴 SELL"
-            elif btwn <= 20 and dist > 0:
+            elif btwn <= 20 and dist <= -0.1:
                 mid_sig = "🟢 BUY"
             elif btwn > 75 and vol_ok and candle_up:
                 mid_sig = "🟢 BUY"
@@ -2076,11 +2076,11 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     ws_mid_sig = ""
                     ws_candle_down = cl_ws < enriched.get("open", cl_ws)
                     ws_candle_up = cl_ws > enriched.get("open", cl_ws)
-                    if ws_btwn >= 80 and ws_dist < 0:
+                    if ws_btwn >= 80 and ws_dist >= 0.1:
                         ws_mid_sig = "🔴 SELL"
                     elif ws_btwn < 25 and ws_vol_ok and ws_candle_down:
                         ws_mid_sig = "🔴 SELL"
-                    elif ws_btwn <= 20 and ws_dist > 0:
+                    elif ws_btwn <= 20 and ws_dist <= -0.1:
                         ws_mid_sig = "🟢 BUY"
                     elif ws_btwn > 75 and ws_vol_ok and ws_candle_up:
                         ws_mid_sig = "🟢 BUY"

@@ -23,6 +23,16 @@ class StrategyViewModel extends ChangeNotifier {
   bool                 _loading      = false;
   bool                 _liveActive   = false;
 
+  // Stepper state
+  bool   _stepperActive = false;
+  int    _stepIndex     = -1;
+  List<Map<String, dynamic>> _stepCandles = [];  // raw candles with CE/PE prices
+  List<Map<String, dynamic>> _stepTrades  = [];  // simulated trades
+  int    _stepLotSize   = 1;
+  String _stepCeSymbol  = '';
+  String _stepPeSymbol  = '';
+  double _stepTotalPnl  = 0;
+
   StreamSubscription?  _candleSub;
   StreamSubscription?  _ltpSub;
   StreamSubscription?  _levelsSub;
@@ -40,6 +50,15 @@ class StrategyViewModel extends ChangeNotifier {
   String            get statusMsg    => _statusMsg;
   bool              get loading      => _loading;
   bool              get liveActive   => _liveActive;
+
+  // Stepper getters
+  bool   get stepperActive => _stepperActive;
+  int    get stepIndex     => _stepIndex;
+  int    get stepTotal     => _stepCandles.length;
+  List<Map<String, dynamic>> get stepTrades => _stepTrades;
+  double get stepTotalPnl  => _stepTotalPnl;
+  String get stepCeSymbol  => _stepCeSymbol;
+  String get stepPeSymbol  => _stepPeSymbol;
 
   StrategyViewModel(this._api, this._ws);
 
@@ -146,6 +165,179 @@ class StrategyViewModel extends ChangeNotifier {
     _levelsSub?.cancel();
     _errorSub?.cancel();
     _candleSub = _ltpSub = _levelsSub = _errorSub = null;
+  }
+
+  // ── Step-through Trading ─────────────────────────────────────────────────
+
+  Future<void> startStepper({
+    required String expiry,
+    required int strikeCe,
+    required int strikePe,
+    int lots = 1,
+    double tpPct = 50,
+    double slPct = 30,
+  }) async {
+    _loading = true;
+    _statusMsg = 'Loading option prices...';
+    notifyListeners();
+    try {
+      final dateStr = _selectedDate != null
+          ? '${_selectedDate!.year}-${_selectedDate!.month.toString().padLeft(2, '0')}-${_selectedDate!.day.toString().padLeft(2, '0')}'
+          : null;
+      final data = await _api.getStepTrades(
+        symbol: _symbol,
+        expiry: expiry,
+        strikeCe: strikeCe,
+        strikePe: strikePe,
+        exchange: _exchange,
+        interval: _interval,
+        date: dateStr,
+        lots: lots,
+        tpPct: tpPct,
+        slPct: slPct,
+      );
+      _stepCandles = List<Map<String, dynamic>>.from(data['candles'] ?? []);
+      _stepLotSize = (data['lot_size'] ?? 1) as int;
+      _stepCeSymbol = data['ce_symbol'] ?? '';
+      _stepPeSymbol = data['pe_symbol'] ?? '';
+      _stepTrades = [];
+      _stepTotalPnl = 0;
+      _stepIndex = -1;
+      _stepperActive = true;
+      _statusMsg = 'Stepper ready — ${_stepCandles.length} candles. Press Next to begin.';
+    } catch (e) {
+      _statusMsg = 'Error loading step data: $e';
+    }
+    _loading = false;
+    notifyListeners();
+  }
+
+  void stepNext({required double tpPct, required double slPct, required int lots}) {
+    if (!_stepperActive || _stepIndex >= _stepCandles.length - 1) return;
+    _stepIndex++;
+
+    // Update P&L on open trades
+    final sc = _stepCandles[_stepIndex];
+    for (final t in _stepTrades) {
+      if (t['status'] != 'OPEN') continue;
+      final isCall = t['option_type'] == 'CE';
+      final curPrice = isCall ? (sc['ce_close'] ?? 0.0) : (sc['pe_close'] ?? 0.0);
+      final hi = isCall ? (sc['ce_high'] ?? 0.0) : (sc['pe_high'] ?? 0.0);
+      final lo = isCall ? (sc['ce_low'] ?? 0.0) : (sc['pe_low'] ?? 0.0);
+      final entry = t['entry_price'] as double;
+      final tp = t['tp_price'] as double;
+      final sl = t['sl_price'] as double;
+
+      // SL hit (option price went above SL for sell)
+      if (hi >= sl) {
+        t['exit_price'] = sl;
+        t['current_price'] = sl;
+        t['pnl'] = ((entry - sl) * 100).round() / 100.0;
+        t['pnl_total'] = ((entry - sl) * (t['qty'] as int) * 100).round() / 100.0;
+        t['status'] = 'CLOSED';
+        t['exit_time'] = sc['time'];
+        t['exit_reason'] = 'SL';
+        continue;
+      }
+      // TP hit (option price went below TP for sell)
+      if (lo <= tp) {
+        t['exit_price'] = tp;
+        t['current_price'] = tp;
+        t['pnl'] = ((entry - tp) * 100).round() / 100.0;
+        t['pnl_total'] = ((entry - tp) * (t['qty'] as int) * 100).round() / 100.0;
+        t['status'] = 'CLOSED';
+        t['exit_time'] = sc['time'];
+        t['exit_reason'] = 'TP';
+        continue;
+      }
+      t['current_price'] = curPrice;
+      t['pnl'] = ((entry - curPrice) * 100).round() / 100.0;
+      t['pnl_total'] = ((entry - curPrice) * (t['qty'] as int) * 100).round() / 100.0;
+    }
+
+    // Check trade action on the corresponding candle
+    if (_stepIndex < _candles.length) {
+      final candle = _candles[_stepIndex];
+      final action = candle.tradeAction;
+      final hasOpen = _stepTrades.any((t) => t['status'] == 'OPEN');
+
+      if (action == 'SELL' && !hasOpen) {
+        // Sell CE option
+        final cePrice = (sc['ce_open'] as num?)?.toDouble() ?? 0.0;
+        if (cePrice > 0) {
+          final qty = lots * _stepLotSize;
+          _stepTrades.add({
+            'option_type': 'CE',
+            'symbol': _stepCeSymbol,
+            'entry_price': cePrice,
+            'current_price': cePrice,
+            'exit_price': null,
+            'tp_price': (cePrice * (1 - tpPct / 100) * 100).round() / 100.0,
+            'sl_price': (cePrice * (1 + slPct / 100) * 100).round() / 100.0,
+            'qty': qty,
+            'lots': lots,
+            'pnl': 0.0,
+            'pnl_total': 0.0,
+            'status': 'OPEN',
+            'entry_time': sc['time'],
+            'exit_time': null,
+            'exit_reason': null,
+            'action': 'SELL CE',
+          });
+        }
+      } else if (action == 'BUY' && !hasOpen) {
+        // Sell PE option
+        final pePrice = (sc['pe_open'] as num?)?.toDouble() ?? 0.0;
+        if (pePrice > 0) {
+          final qty = lots * _stepLotSize;
+          _stepTrades.add({
+            'option_type': 'PE',
+            'symbol': _stepPeSymbol,
+            'entry_price': pePrice,
+            'current_price': pePrice,
+            'exit_price': null,
+            'tp_price': (pePrice * (1 - tpPct / 100) * 100).round() / 100.0,
+            'sl_price': (pePrice * (1 + slPct / 100) * 100).round() / 100.0,
+            'qty': qty,
+            'lots': lots,
+            'pnl': 0.0,
+            'pnl_total': 0.0,
+            'status': 'OPEN',
+            'entry_time': sc['time'],
+            'exit_time': null,
+            'exit_reason': null,
+            'action': 'SELL PE',
+          });
+        }
+      }
+    }
+
+    // Compute total P&L
+    _stepTotalPnl = 0;
+    for (final t in _stepTrades) {
+      _stepTotalPnl += (t['pnl_total'] as double?) ?? 0.0;
+    }
+
+    _statusMsg = 'Step ${_stepIndex + 1}/${_stepCandles.length}';
+    notifyListeners();
+  }
+
+  void stepPrev() {
+    // Only allow going back to reset view position, trades stay
+    if (!_stepperActive || _stepIndex <= 0) return;
+    _stepIndex--;
+    _statusMsg = 'Step ${_stepIndex + 1}/${_stepCandles.length}';
+    notifyListeners();
+  }
+
+  void resetStepper() {
+    _stepperActive = false;
+    _stepIndex = -1;
+    _stepCandles = [];
+    _stepTrades = [];
+    _stepTotalPnl = 0;
+    _statusMsg = 'Stepper reset';
+    notifyListeners();
   }
 
   @override

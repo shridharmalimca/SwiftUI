@@ -710,6 +710,113 @@ def simulate_trades(body: PlaceTradeRequest, date: str = ""):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+class StepTradesRequest(BaseModel):
+    underlying: str = "NIFTY"
+    expiry: str
+    strike_ce: int
+    strike_pe: int
+    exchange: str = "NFO"
+    interval: int = 15
+    date: Optional[str] = None
+    lots: int = 1
+    tp_pct: float = 50.0
+    sl_pct: float = 30.0
+
+
+@app.post("/candles/{symbol}/step-trades")
+def step_trades(symbol: str, body: StepTradesRequest):
+    """Return underlying candles with aligned CE/PE option prices per candle for step-through trading."""
+    _require_auth()
+    try:
+        kite = _kite()
+        instruments = _get_nfo_instruments()
+        exp_date = datetime.date.fromisoformat(body.expiry)
+        date_str = body.date or datetime.date.today().isoformat()
+        interval_str = f"{body.interval}minute"
+
+        # Get underlying candles (reuse existing endpoint logic)
+        if body.exchange.upper() == "NFO" and not any(c.isdigit() for c in symbol):
+            fut = get_near_month_futures(kite, symbol)
+            tok = fut["instrument_token"]
+        else:
+            from kite_data import get_instrument_token
+            tok = get_instrument_token(kite, symbol, body.exchange)
+
+        raw = kite.historical_data(tok, date_str, date_str, interval_str)
+        if not raw:
+            return {"candles": [], "message": "No data"}
+
+        # Find CE and PE option instruments
+        target_ce = target_pe = None
+        for inst in instruments:
+            if inst["name"].upper() == symbol.upper() and inst["expiry"] == exp_date:
+                if inst["instrument_type"] == "CE" and inst["strike"] == body.strike_ce:
+                    target_ce = inst
+                elif inst["instrument_type"] == "PE" and inst["strike"] == body.strike_pe:
+                    target_pe = inst
+
+        # Fetch option historical data
+        ce_candles = []
+        pe_candles = []
+        if target_ce:
+            ce_candles = kite.historical_data(
+                target_ce["instrument_token"], date_str, date_str, interval_str) or []
+        if target_pe:
+            pe_candles = kite.historical_data(
+                target_pe["instrument_token"], date_str, date_str, interval_str) or []
+
+        # Index option candles by time for alignment
+        ce_by_time = {}
+        for c in ce_candles:
+            t = str(c.get("date", ""))[:16]  # YYYY-MM-DD HH:MM
+            ce_by_time[t] = c
+        pe_by_time = {}
+        for c in pe_candles:
+            t = str(c.get("date", ""))[:16]
+            pe_by_time[t] = c
+
+        lot_size = 1
+        if target_ce:
+            lot_size = target_ce.get("lot_size", 1)
+        elif target_pe:
+            lot_size = target_pe.get("lot_size", 1)
+
+        result = []
+        for c in raw:
+            t = str(c.get("date", ""))[:16]
+            ce = ce_by_time.get(t, {})
+            pe = pe_by_time.get(t, {})
+            result.append({
+                "time": t,
+                "open": c.get("open", 0),
+                "high": c.get("high", 0),
+                "low": c.get("low", 0),
+                "close": c.get("close", 0),
+                "volume": c.get("volume", 0),
+                "ce_open": ce.get("open", 0),
+                "ce_high": ce.get("high", 0),
+                "ce_low": ce.get("low", 0),
+                "ce_close": ce.get("close", 0),
+                "pe_open": pe.get("open", 0),
+                "pe_high": pe.get("high", 0),
+                "pe_low": pe.get("low", 0),
+                "pe_close": pe.get("close", 0),
+            })
+
+        return {
+            "candles": result,
+            "strike_ce": body.strike_ce,
+            "strike_pe": body.strike_pe,
+            "lot_size": lot_size,
+            "ce_symbol": target_ce["tradingsymbol"] if target_ce else "",
+            "pe_symbol": target_pe["tradingsymbol"] if target_pe else "",
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 # ── Camarilla Levels ──────────────────────────────────────────────────────────
 
 @app.get("/levels/{symbol}")

@@ -292,6 +292,36 @@ class ApiService {
     return _parse(r);
   }
 
+  Future<Map<String, dynamic>> getStepTrades({
+    required String symbol,
+    required String expiry,
+    required int strikeCe,
+    required int strikePe,
+    String exchange = 'NFO',
+    int interval = 15,
+    String? date,
+    int lots = 1,
+    double tpPct = 50,
+    double slPct = 30,
+  }) async {
+    final r = await http.post(Uri.parse('$_base/candles/$symbol/step-trades'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'underlying': symbol,
+          'expiry': expiry,
+          'strike_ce': strikeCe,
+          'strike_pe': strikePe,
+          'exchange': exchange,
+          'interval': interval,
+          'date': date,
+          'lots': lots,
+          'tp_pct': tpPct,
+          'sl_pct': slPct,
+        }))
+        .timeout(const Duration(seconds: 30));
+    return _parse(r);
+  }
+
   // ── Health ───────────────────────────────────────────────────────────────────
 
   Future<bool> isServerReady() async {

@@ -39,10 +39,15 @@ class _StrategyViewState extends State<StrategyView> {
         children: [
           // 1. Trade config card (horizontal)
           _buildTradeConfigCard(tvm),
-          // 2. Positions card (collapsible)
-          if (tvm.positions.isNotEmpty)
+          // 2. Positions card (collapsible) or step trades
+          if (vm.stepperActive && vm.stepTrades.isNotEmpty)
+            _buildStepTradesCard(vm)
+          else if (tvm.positions.isNotEmpty)
             _buildPositionsCard(tvm),
-          // 3. Strategy config + signals
+          // 3. Stepper controls
+          if (vm.stepperActive)
+            _buildStepperBar(vm, tvm),
+          // 4. Strategy config + signals
           _buildConfigBar(vm),
           _buildStatusBar(vm),
           _buildLevelsRow(vm),
@@ -305,13 +310,24 @@ class _StrategyViewState extends State<StrategyView> {
               final realIdx = vm.candles.length - 1 - i;
               final c = vm.candles[realIdx];
               final isExpanded = _expandedIdx == realIdx;
+              final isStep = vm.stepperActive && realIdx == vm.stepIndex;
+              final isFuture = vm.stepperActive && realIdx > vm.stepIndex && vm.stepIndex >= 0;
               return Column(
                 children: [
-                  InkWell(
-                    onTap: c.reason.isNotEmpty
-                        ? () => setState(() => _expandedIdx = isExpanded ? null : realIdx)
-                        : null,
-                    child: _candleRow(c, highlight: isExpanded),
+                  Opacity(
+                    opacity: isFuture ? 0.25 : 1.0,
+                    child: InkWell(
+                      onTap: c.reason.isNotEmpty
+                          ? () => setState(() => _expandedIdx = isExpanded ? null : realIdx)
+                          : null,
+                      child: Container(
+                        decoration: isStep ? BoxDecoration(
+                          border: Border.all(color: const Color(0xFF387ADF), width: 1.5),
+                          borderRadius: BorderRadius.circular(2),
+                        ) : null,
+                        child: _candleRow(c, highlight: isExpanded || isStep),
+                      ),
+                    ),
                   ),
                   if (isExpanded) _buildCandleDetail(c),
                 ],
@@ -816,6 +832,23 @@ class _StrategyViewState extends State<StrategyView> {
             const SizedBox(width: 4),
             if (tvm.peStrikes.isNotEmpty)
               _tradeSimBtn(tvm, tvm.peStrikes.last, 'PE'),
+            const SizedBox(width: 10),
+            // Step-through button
+            if (tvm.ceStrikes.isNotEmpty && tvm.peStrikes.isNotEmpty && !vm.stepperActive)
+              _stepStartBtn(vm, tvm),
+            if (vm.stepperActive)
+              InkWell(
+                onTap: () => vm.resetStepper(),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.red.withOpacity(0.15),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: Colors.red.withOpacity(0.4)),
+                  ),
+                  child: const Text('Stop Step', style: TextStyle(color: Colors.red, fontSize: 10, fontWeight: FontWeight.bold)),
+                ),
+              ),
           ],
         ),
       ),
@@ -934,6 +967,174 @@ class _StrategyViewState extends State<StrategyView> {
           border: Border.all(color: Colors.orange.withOpacity(0.3)),
         ),
         child: Text('Sim $type', style: const TextStyle(color: Colors.orange, fontSize: 9)),
+      ),
+    );
+  }
+
+  Widget _stepStartBtn(StrategyViewModel vm, TradeViewModel tvm) {
+    return InkWell(
+      onTap: vm.loading ? null : () {
+        final ce = tvm.ceStrikes.isNotEmpty ? tvm.ceStrikes.last : null;
+        final pe = tvm.peStrikes.isNotEmpty ? tvm.peStrikes.last : null;
+        if (ce == null || pe == null || tvm.selectedExpiry.isEmpty) return;
+        vm.startStepper(
+          expiry: tvm.selectedExpiry,
+          strikeCe: ce.strike,
+          strikePe: pe.strike,
+          lots: tvm.lots,
+          tpPct: tvm.tpPct,
+          slPct: tvm.slPct,
+        );
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: const Color(0xFF387ADF).withOpacity(0.15),
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(color: const Color(0xFF387ADF).withOpacity(0.4)),
+        ),
+        child: const Text('▶ Step', style: TextStyle(color: Color(0xFF387ADF), fontSize: 10, fontWeight: FontWeight.bold)),
+      ),
+    );
+  }
+
+  Widget _buildStepperBar(StrategyViewModel vm, TradeViewModel tvm) {
+    final pnlColor = vm.stepTotalPnl > 0
+        ? const Color(0xFF00C897)
+        : (vm.stepTotalPnl < 0 ? Colors.redAccent : Colors.white54);
+    final openTrades = vm.stepTrades.where((t) => t['status'] == 'OPEN').length;
+    final closedTrades = vm.stepTrades.where((t) => t['status'] != 'OPEN').length;
+    return Container(
+      color: const Color(0xFF16213E),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: Row(
+        children: [
+          const Icon(Icons.skip_next, color: Color(0xFF387ADF), size: 16),
+          const SizedBox(width: 6),
+          Text('Step ${vm.stepIndex + 1}/${vm.stepTotal}',
+              style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
+          const SizedBox(width: 12),
+          // Prev button
+          InkWell(
+            onTap: vm.stepIndex > 0 ? () => vm.stepPrev() : null,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.08),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text('◀ Prev', style: TextStyle(
+                  color: vm.stepIndex > 0 ? Colors.white : Colors.white24, fontSize: 11)),
+            ),
+          ),
+          const SizedBox(width: 6),
+          // Next button
+          InkWell(
+            onTap: vm.stepIndex < vm.stepTotal - 1
+                ? () => vm.stepNext(tpPct: tvm.tpPct, slPct: tvm.slPct, lots: tvm.lots)
+                : null,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xFF387ADF).withOpacity(0.2),
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(color: const Color(0xFF387ADF).withOpacity(0.5)),
+              ),
+              child: Text('Next ▶', style: TextStyle(
+                  color: vm.stepIndex < vm.stepTotal - 1 ? const Color(0xFF387ADF) : Colors.white24,
+                  fontSize: 11, fontWeight: FontWeight.bold)),
+            ),
+          ),
+          const SizedBox(width: 16),
+          // Trade stats
+          _tradeChip('Open: $openTrades', Colors.orange),
+          const SizedBox(width: 6),
+          _tradeChip('Closed: $closedTrades', Colors.white54),
+          const SizedBox(width: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: pnlColor.withOpacity(0.1),
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: pnlColor.withOpacity(0.3)),
+            ),
+            child: Text(
+              'P&L: ${vm.stepTotalPnl >= 0 ? "+" : ""}₹${vm.stepTotalPnl.toStringAsFixed(0)}',
+              style: TextStyle(color: pnlColor, fontSize: 11, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStepTradesCard(StrategyViewModel vm) {
+    return Container(
+      constraints: const BoxConstraints(maxHeight: 140),
+      color: const Color(0xFF16213E),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+            child: Row(
+              children: [
+                const Icon(Icons.receipt_long, color: Color(0xFF387ADF), size: 14),
+                const SizedBox(width: 6),
+                Text('Step Trades (${vm.stepTrades.length})',
+                    style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
+              ],
+            ),
+          ),
+          const Divider(color: Color(0xFF2D3561), height: 6, thickness: 0.5),
+          Flexible(
+            child: SingleChildScrollView(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: DataTable(
+                  columnSpacing: 12,
+                  headingRowHeight: 22,
+                  dataRowMinHeight: 26,
+                  dataRowMaxHeight: 26,
+                  headingTextStyle: const TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.w600),
+                  columns: const [
+                    DataColumn(label: Text('Action')),
+                    DataColumn(label: Text('Entry')),
+                    DataColumn(label: Text('Current')),
+                    DataColumn(label: Text('TP')),
+                    DataColumn(label: Text('SL')),
+                    DataColumn(label: Text('P&L')),
+                    DataColumn(label: Text('P&L ₹')),
+                    DataColumn(label: Text('Status')),
+                    DataColumn(label: Text('Exit')),
+                  ],
+                  rows: vm.stepTrades.map((t) {
+                    final pnl = (t['pnl'] ?? 0.0) as double;
+                    final pnlTotal = (t['pnl_total'] ?? 0.0) as double;
+                    final pnlColor = pnl > 0
+                        ? const Color(0xFF00C897)
+                        : (pnl < 0 ? Colors.redAccent : Colors.white54);
+                    final isOpen = t['status'] == 'OPEN';
+                    final actionColor = (t['action'] as String).contains('CE')
+                        ? Colors.redAccent
+                        : const Color(0xFF00C897);
+                    return DataRow(cells: [
+                      DataCell(Text(t['action'] ?? '', style: TextStyle(color: actionColor, fontSize: 10, fontWeight: FontWeight.bold))),
+                      DataCell(Text('₹${(t['entry_price'] as double).toStringAsFixed(1)}', style: const TextStyle(color: Colors.white70, fontSize: 10))),
+                      DataCell(Text('₹${(t['current_price'] as double).toStringAsFixed(1)}', style: TextStyle(color: pnlColor, fontSize: 10))),
+                      DataCell(Text('₹${(t['tp_price'] as double).toStringAsFixed(1)}', style: const TextStyle(color: Color(0xFF00C897), fontSize: 10))),
+                      DataCell(Text('₹${(t['sl_price'] as double).toStringAsFixed(1)}', style: const TextStyle(color: Colors.redAccent, fontSize: 10))),
+                      DataCell(Text('${pnl >= 0 ? "+" : ""}${pnl.toStringAsFixed(1)}', style: TextStyle(color: pnlColor, fontSize: 10, fontWeight: FontWeight.w600))),
+                      DataCell(Text('${pnlTotal >= 0 ? "+" : ""}₹${pnlTotal.toStringAsFixed(0)}', style: TextStyle(color: pnlColor, fontSize: 10, fontWeight: FontWeight.bold))),
+                      DataCell(Text(isOpen ? 'OPEN' : 'CLOSED', style: TextStyle(color: isOpen ? Colors.orange : Colors.white54, fontSize: 10))),
+                      DataCell(Text(t['exit_reason'] ?? '—', style: const TextStyle(color: Colors.white54, fontSize: 10))),
+                    ]);
+                  }).toList(),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

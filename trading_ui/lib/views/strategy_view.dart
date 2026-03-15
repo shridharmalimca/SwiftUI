@@ -287,7 +287,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  const cols = ['Time', 'Close', 'Buy%', 'Sell%', 'Vol', 'Flow', 'Level', 'OI Activity', 'Trend', 'Zone', 'Signal', 'L.Signal', 'Final', 'Action', 'Reason'];
+  const cols = ['Time', 'Close', 'Buy%', 'Sell%', 'Vol', 'Flow', 'Level', 'OI Activity', 'Trend', 'Zone', 'Signal', 'L.Signal', 'Final', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -469,8 +469,7 @@ class _StrategyViewState extends State<StrategyView> {
               _cell(cells[10], 60,  header: header),   // Signal
               _cell(cells[11], 140, header: header),   // L.Signal
               _cell(cells[12], 110, header: header),   // Final
-              _cell(cells[13], 90,  header: header),   // Action
-              SizedBox(width: 200, child: Text(cells[14],
+              SizedBox(width: 200, child: Text(cells[13],
                   style: TextStyle(
                       color: header ? Colors.white70 : Colors.white54,
                       fontSize: header ? 11 : 12,
@@ -549,7 +548,6 @@ class _StrategyViewState extends State<StrategyView> {
                 style: TextStyle(color: sigColor, fontSize: 12, fontWeight: FontWeight.bold))),
             _cell(c.levelSignal,                 140, color: lsColor, bold: c.levelSignal.isNotEmpty),
             _strongSignalBadge(c.strongSignal, c.strongScore, 110),
-            _tradeActionBadge(c.tradeAction, 90),
             SizedBox(width: 200, child: Text(c.reason,
                 style: const TextStyle(color: Colors.white54, fontSize: 11),
                 overflow: TextOverflow.ellipsis)),
@@ -595,44 +593,6 @@ class _StrategyViewState extends State<StrategyView> {
         child: Text(label,
             style: TextStyle(color: fg, fontSize: 10,
                 fontWeight: label.contains('STRONG') ? FontWeight.bold : FontWeight.w500),
-            overflow: TextOverflow.ellipsis),
-      ),
-    );
-  }
-
-  Widget _tradeActionBadge(String action, double width) {
-    Color bg, fg;
-    final isBuy = action.contains('BUY');
-    final isSell = action.contains('SELL');
-    if (action.startsWith('ENTER')) {
-      bg = isBuy ? const Color(0xFF00C897) : const Color(0xFFFF5252);
-      fg = Colors.white;
-    } else if (action.startsWith('HOLD')) {
-      bg = isBuy ? const Color(0xFF00C897).withOpacity(0.3) : const Color(0xFFFF5252).withOpacity(0.3);
-      fg = isBuy ? const Color(0xFF00C897) : const Color(0xFFFF5252);
-    } else if (action == 'SKIP') {
-      bg = Colors.white.withOpacity(0.08);
-      fg = Colors.white30;
-    } else if (action == 'WAIT') {
-      bg = Colors.amber.withOpacity(0.15);
-      fg = Colors.amber;
-    } else {
-      bg = Colors.transparent;
-      fg = Colors.white24;
-    }
-    return SizedBox(
-      width: width,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-        decoration: BoxDecoration(
-          color: bg.withOpacity(action.startsWith('ENTER') ? 0.85 : 0.15),
-          borderRadius: BorderRadius.circular(4),
-          border: Border.all(color: fg.withOpacity(0.4)),
-        ),
-        child: Text(action,
-            style: TextStyle(color: fg, fontSize: 9,
-                fontWeight: action.startsWith('ENTER') ? FontWeight.bold : FontWeight.w500),
-            textAlign: TextAlign.center,
             overflow: TextOverflow.ellipsis),
       ),
     );

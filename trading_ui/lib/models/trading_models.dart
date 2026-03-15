@@ -14,8 +14,8 @@ class CandleModel {
   final int buyPressure;
   final int sellPressure;
   final String flow;
-  final double retracePct;
-  final String retraceLabel;
+  final double midPct;
+  final String midLabel;
   final int strongScore;
   final String strongSignal;
   final String oiSignal;
@@ -37,8 +37,8 @@ class CandleModel {
     this.buyPressure = 50,
     this.sellPressure = 50,
     this.flow = '—',
-    this.retracePct = 0.0,
-    this.retraceLabel = '—',
+    this.midPct = 0.0,
+    this.midLabel = '—',
     this.strongScore = 0,
     this.strongSignal = '',
     this.oiSignal = '—',
@@ -61,8 +61,8 @@ class CandleModel {
         buyPressure:  (j['buy_pressure'] ?? 50).toInt(),
         sellPressure: (j['sell_pressure'] ?? 50).toInt(),
         flow:         j['flow'] ?? '—',
-        retracePct:   (j['retrace_pct'] ?? 0).toDouble(),
-        retraceLabel: j['retrace_label'] ?? '—',
+        midPct:       (j['mid_pct'] ?? 0).toDouble(),
+        midLabel:     j['mid_label'] ?? '—',
         strongScore:  (j['strong_score'] ?? 0).toInt(),
         strongSignal: j['strong_signal'] ?? '',
         oiSignal:     j['oi_signal'] ?? '—',

@@ -1260,19 +1260,17 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
                         c["level_signal"] = "🔴 Breakdown %s" % prev_below[0]
                     continue
 
-            # Rejection follow-through: if prev candle had Buy Rej but current
-            # closes below 60% of prev candle body → flip to sell (and vice versa)
+            # Rejection follow-through: check if price closed above/below the rejected level
             prev_sig = prev.get("level_signal", "")
-            if prev_sig:
-                prev_body_lo = min(prev_cl, prev.get("open", prev_cl))
-                prev_body_hi = max(prev_cl, prev.get("open", prev_cl))
-                prev_body = prev_body_hi - prev_body_lo
-                if prev_body > 0:
-                    pct_of_prev = (cl - prev_body_lo) / prev_body * 100
-                    if "Buy Rej" in prev_sig and pct_of_prev < 40:
+            if prev_sig and ("Buy Rej" in prev_sig or "Sell Rej" in prev_sig):
+                # Extract level name from signal (e.g., "🟢 Buy Rej S3" → "S3")
+                rej_level_name = prev_sig.split()[-1] if prev_sig.split() else ""
+                rej_level_val = dict(sorted_lvls).get(rej_level_name, 0)
+                if rej_level_val > 0:
+                    if cl < rej_level_val:
                         c["level_signal"] = "🔴 Rej Fail(SELL)"
                         continue
-                    elif "Sell Rej" in prev_sig and pct_of_prev > 60:
+                    elif cl > rej_level_val:
                         c["level_signal"] = "🟢 Rej Fail(BUY)"
                         continue
 
@@ -2055,18 +2053,16 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                                     enriched["level_signal"] = "🟢 False BD %s(BUY)" % ws_prev_below[0]
                                 else:
                                     enriched["level_signal"] = "🔴 Breakdown %s" % ws_prev_below[0]
-                        # Rejection follow-through check
+                        # Rejection follow-through: check close vs rejected level
                         if not enriched["level_signal"]:
                             ws_prev_sig = ws_prev_c.get("level_signal", "")
-                            if ws_prev_sig:
-                                ws_pb_lo = min(ws_prev_cl, ws_prev_c.get("open", ws_prev_cl))
-                                ws_pb_hi = max(ws_prev_cl, ws_prev_c.get("open", ws_prev_cl))
-                                ws_pb = ws_pb_hi - ws_pb_lo
-                                if ws_pb > 0:
-                                    ws_pct_prev = (cl_ws - ws_pb_lo) / ws_pb * 100
-                                    if "Buy Rej" in ws_prev_sig and ws_pct_prev < 40:
+                            if ws_prev_sig and ("Buy Rej" in ws_prev_sig or "Sell Rej" in ws_prev_sig):
+                                ws_rej_name = ws_prev_sig.split()[-1] if ws_prev_sig.split() else ""
+                                ws_rej_val = dict(ws_lvls).get(ws_rej_name, 0)
+                                if ws_rej_val > 0:
+                                    if cl_ws < ws_rej_val:
                                         enriched["level_signal"] = "🔴 Rej Fail(SELL)"
-                                    elif "Sell Rej" in ws_prev_sig and ws_pct_prev > 60:
+                                    elif cl_ws > ws_rej_val:
                                         enriched["level_signal"] = "🟢 Rej Fail(BUY)"
                         if not enriched["level_signal"] and ws_cur_below and ws_cur_above and ws_cur_below[0] != ws_cur_above[0]:
                             ws_rng = ws_cur_above[1] - ws_cur_below[1]

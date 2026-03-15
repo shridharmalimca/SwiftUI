@@ -953,7 +953,24 @@ def _strong_signal(c: dict, prev: dict = None, lv = None) -> tuple:
     elif "Long Unwind" in oi_sig:
         sell_pts += 10  # longs exiting — mildly bearish
 
-    # Normalize to 0-100
+    # 10. Level Signal — L.Signal (max 15, only reliable types)
+    lvl_sig = c.get("level_signal", "")
+    if lvl_sig:
+        if "False BO" in lvl_sig:          # false breakout → strong sell
+            sell_pts += 15
+        elif "False BD" in lvl_sig:        # false breakdown → strong buy
+            buy_pts += 15
+        elif "Rej Fail(SELL)" in lvl_sig:  # rejection failed → sell
+            sell_pts += 12
+        elif "Rej Fail(BUY)" in lvl_sig:   # rejection failed → buy
+            buy_pts += 12
+        elif "Sell Rej" in lvl_sig:        # rejected at resistance
+            sell_pts += 10
+        elif "Buy Rej" in lvl_sig:         # rejected at support
+            buy_pts += 10
+        # Breakout/Breakdown intentionally ignored — too unreliable
+
+    # Normalize to 0-100 (keep 145 base — L.Signal is a bonus booster)
     max_possible = 145
     buy_score = max(0, min(100, round(buy_pts / max_possible * 100)))
     sell_score = max(0, min(100, round(sell_pts / max_possible * 100)))
@@ -1945,9 +1962,6 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                             enriched["oi_signal"] = "—"
                     else:
                         enriched["oi_signal"] = "—"
-                    score, label = _strong_signal(enriched, prev=prev_enriched, lv=lv)
-                    enriched["strong_score"] = score
-                    enriched["strong_signal"] = label
                     # WS candle level computations
                     cl_ws = enriched.get("close", 0)
                     ws_lvls = sorted(
@@ -2077,6 +2091,10 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                                     enriched["level_signal"] = "🔴 Sell Rej %s" % ws_cur_above[0]
                                 elif ws_cur_bull and (ws_wick_lower or (ws_was_falling and ws_bp <= 30)):
                                     enriched["level_signal"] = "🟢 Buy Rej %s" % ws_cur_below[0]
+                    # Strong signal after level_signal is computed
+                    score, label = _strong_signal(enriched, prev=prev_enriched, lv=lv)
+                    enriched["strong_score"] = score
+                    enriched["strong_signal"] = label
                     state["closed_candles"].append(enriched)
                     candle_event = {"type": "candle_close", "candle": enriched}
                     asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(candle_event)), loop)

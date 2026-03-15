@@ -176,6 +176,7 @@ class StrategyViewModel extends ChangeNotifier {
     int lots = 1,
     double tpPct = 50,
     double slPct = 30,
+    int otmLevel = 3,
   }) async {
     _loading = true;
     _statusMsg = 'Loading option prices...';
@@ -195,6 +196,7 @@ class StrategyViewModel extends ChangeNotifier {
         lots: lots,
         tpPct: tpPct,
         slPct: slPct,
+        otmLevel: otmLevel,
       );
       _stepCandles = List<Map<String, dynamic>>.from(data['candles'] ?? []);
       _stepLotSize = (data['lot_size'] ?? 1) as int;

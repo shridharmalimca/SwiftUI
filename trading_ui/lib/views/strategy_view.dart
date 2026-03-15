@@ -974,26 +974,13 @@ class _StrategyViewState extends State<StrategyView> {
   Widget _stepStartBtn(StrategyViewModel vm, TradeViewModel tvm) {
     return InkWell(
       onTap: vm.loading ? null : () {
-        if (tvm.selectedExpiry.isEmpty) {
-          // Show warning
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Select an expiry first'), duration: Duration(seconds: 2)),
-          );
-          return;
-        }
-        // Use loaded strikes if available, otherwise compute from candle price
-        int strikeCe, strikePe;
+        // Use loaded strikes if available, otherwise let backend auto-detect
+        int strikeCe = 0, strikePe = 0;
         if (tvm.ceStrikes.isNotEmpty && tvm.peStrikes.isNotEmpty) {
-          strikeCe = tvm.ceStrikes[tvm.otmLevel - 1 < tvm.ceStrikes.length ? tvm.otmLevel - 1 : tvm.ceStrikes.length - 1].strike;
-          strikePe = tvm.peStrikes[tvm.otmLevel - 1 < tvm.peStrikes.length ? tvm.otmLevel - 1 : tvm.peStrikes.length - 1].strike;
-        } else if (vm.candles.isNotEmpty) {
-          final spot = vm.candles.first.close;
-          final gap = vm.symbol == 'BANKNIFTY' ? 100 : 50;
-          final atm = (spot / gap).round() * gap;
-          strikeCe = atm + gap * tvm.otmLevel;
-          strikePe = atm - gap * tvm.otmLevel;
-        } else {
-          return;
+          final ceIdx = tvm.otmLevel - 1 < tvm.ceStrikes.length ? tvm.otmLevel - 1 : tvm.ceStrikes.length - 1;
+          final peIdx = tvm.otmLevel - 1 < tvm.peStrikes.length ? tvm.otmLevel - 1 : tvm.peStrikes.length - 1;
+          strikeCe = tvm.ceStrikes[ceIdx].strike;
+          strikePe = tvm.peStrikes[peIdx].strike;
         }
         vm.startStepper(
           expiry: tvm.selectedExpiry,
@@ -1002,6 +989,7 @@ class _StrategyViewState extends State<StrategyView> {
           lots: tvm.lots,
           tpPct: tvm.tpPct,
           slPct: tvm.slPct,
+          otmLevel: tvm.otmLevel,
         );
       },
       child: Container(

@@ -303,21 +303,24 @@ class ApiService {
     int lots = 1,
     double tpPct = 50,
     double slPct = 30,
+    int otmLevel = 3,
   }) async {
+    final body = <String, dynamic>{
+      'underlying': symbol,
+      'strike_ce': strikeCe,
+      'strike_pe': strikePe,
+      'exchange': exchange,
+      'interval': interval,
+      'date': date,
+      'lots': lots,
+      'tp_pct': tpPct,
+      'sl_pct': slPct,
+      'otm_level': otmLevel,
+    };
+    if (expiry.isNotEmpty) body['expiry'] = expiry;
     final r = await http.post(Uri.parse('$_base/candles/$symbol/step-trades'),
         headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'underlying': symbol,
-          'expiry': expiry,
-          'strike_ce': strikeCe,
-          'strike_pe': strikePe,
-          'exchange': exchange,
-          'interval': interval,
-          'date': date,
-          'lots': lots,
-          'tp_pct': tpPct,
-          'sl_pct': slPct,
-        }))
+        body: jsonEncode(body))
         .timeout(const Duration(seconds: 30));
     return _parse(r);
   }

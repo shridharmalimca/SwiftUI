@@ -287,7 +287,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  const cols = ['Time', 'Close', 'Buy%', 'Sell%', 'Vol', 'Flow', 'Mid Rev', 'Level', 'L.Signal', 'OI Activity', 'Trend', 'Zone', 'Signal', 'Final', 'Reason'];
+  const cols = ['Time', 'Close', 'Buy%', 'Sell%', 'Vol', 'Flow', 'Level', 'OI Activity', 'Trend', 'Zone', 'Signal', 'L.Signal', 'Final', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -449,28 +449,33 @@ class _StrategyViewState extends State<StrategyView> {
         child: Text(label, style: const TextStyle(fontSize: 11)),
       );
 
-  Widget _tableRow({required List<String> cells, bool header = false}) => Container(
-        color: header ? const Color(0xFF0F0F23) : Colors.transparent,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Row(
-          children: [
-            _cell(cells[0], 130,  header: header),   // Time
-            _cell(cells[1], 72,  header: header),    // Close
-            _cell(cells[2], 52,  header: header),    // Buy%
-            _cell(cells[3], 52,  header: header),    // Sell%
-            _cell(cells[4], 100, header: header),    // Vol
-            _cell(cells[5], 120, header: header),    // Flow
-            _cell(cells[6], 130, header: header),    // OI Activity
-            _cell(cells[7], 52,  header: header),    // Trend
-            _cell(cells[8], 100, header: header),    // Zone
-            _cell(cells[9], 60,  header: header),    // Signal
-            _cell(cells[10], 110, header: header),   // Final
-            Expanded(child: Text(cells[11],
-                style: TextStyle(
-                    color: header ? Colors.white70 : Colors.white54,
-                    fontSize: header ? 11 : 12,
-                    fontWeight: header ? FontWeight.bold : FontWeight.normal))),
-          ],
+  Widget _tableRow({required List<String> cells, bool header = false}) => SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Container(
+          color: header ? const Color(0xFF0F0F23) : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(
+            children: [
+              _cell(cells[0], 130,  header: header),   // Time
+              _cell(cells[1], 72,   header: header),   // Close
+              _cell(cells[2], 52,   header: header),   // Buy%
+              _cell(cells[3], 52,   header: header),   // Sell%
+              _cell(cells[4], 100,  header: header),   // Vol
+              _cell(cells[5], 120,  header: header),   // Flow
+              _cell(cells[6], 120,  header: header),   // Level
+              _cell(cells[7], 130,  header: header),   // OI Activity
+              _cell(cells[8], 52,   header: header),   // Trend
+              _cell(cells[9], 100,  header: header),   // Zone
+              _cell(cells[10], 60,  header: header),   // Signal
+              _cell(cells[11], 140, header: header),   // L.Signal
+              _cell(cells[12], 110, header: header),   // Final
+              SizedBox(width: 200, child: Text(cells[13],
+                  style: TextStyle(
+                      color: header ? Colors.white70 : Colors.white54,
+                      fontSize: header ? 11 : 12,
+                      fontWeight: header ? FontWeight.bold : FontWeight.normal))),
+            ],
+          ),
         ),
       );
 
@@ -513,34 +518,41 @@ class _StrategyViewState extends State<StrategyView> {
         : c.oiSignal.contains('Short Build') || c.oiSignal.contains('Long Unwind')
             ? const Color(0xFFFF5252)
             : Colors.white38;
-    return Container(
-      decoration: BoxDecoration(
-        color: highlight ? const Color(0xFF16213E) : Colors.transparent,
-        border: Border(bottom: BorderSide(color: const Color(0xFF2D3561).withOpacity(0.3))),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-      child: Row(
-        children: [
-          _cell(c.time,                        130),
-          _cell(c.close.toStringAsFixed(2),    72, bold: true),
-          _cell('${c.buyPressure}%',           52, color: buyColor, bold: c.buyPressure >= 60),
-          _cell('${c.sellPressure}%',          52, color: sellColor, bold: c.sellPressure >= 60),
-          _cell(c.volSignal,                   100, color: volColor),
-          _cell(c.flow,                        120, color: flowColor, bold: !c.flow.contains('—')),
-          _cell(c.midRev,                       130, color: c.midRev.contains('Sell') ? const Color(0xFFFF5252) : c.midRev.contains('Buy') ? const Color(0xFF00C897) : Colors.white38, bold: c.midRev.isNotEmpty),
-          _cell(c.levelTag,                     120, color: c.levelTag.contains('Fresh') ? const Color(0xFF00C897) : c.levelTag.contains('Flip') ? Colors.amber : c.levelTag.contains('Weak') ? const Color(0xFFFF5252) : Colors.white54, bold: c.levelTag.isNotEmpty),
-          _cell(c.levelSignal,                  130, color: c.levelSignal.contains('Sell') || c.levelSignal.contains('Breakdown') ? const Color(0xFFFF5252) : c.levelSignal.contains('Buy') || c.levelSignal.contains('Breakout') ? const Color(0xFF00C897) : Colors.white54, bold: c.levelSignal.isNotEmpty),
-          _cell(c.oiSignal,                    130, color: oiColor, bold: !c.oiSignal.contains('—')),
-          SizedBox(width: 52, child: Text(trendIcon,
-              style: TextStyle(color: trendColor, fontSize: 13))),
-          SizedBox(width: 100, child: _zoneBadge(c.zone, small: true)),
-          SizedBox(width: 60, child: Text(c.signal,
-              style: TextStyle(color: sigColor, fontSize: 12, fontWeight: FontWeight.bold))),
-          _strongSignalBadge(c.strongSignal, c.strongScore, 110),
-          Expanded(child: Text(c.reason,
-              style: const TextStyle(color: Colors.white54, fontSize: 11),
-              overflow: TextOverflow.ellipsis)),
-        ],
+    final lsColor = c.levelSignal.contains('SELL') || c.levelSignal.contains('Breakdown')
+        ? const Color(0xFFFF5252)
+        : c.levelSignal.contains('BUY') || c.levelSignal.contains('Breakout')
+            ? const Color(0xFF00C897)
+            : Colors.white54;
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Container(
+        decoration: BoxDecoration(
+          color: highlight ? const Color(0xFF16213E) : Colors.transparent,
+          border: Border(bottom: BorderSide(color: const Color(0xFF2D3561).withOpacity(0.3))),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        child: Row(
+          children: [
+            _cell(c.time,                        130),
+            _cell(c.close.toStringAsFixed(2),    72, bold: true),
+            _cell('${c.buyPressure}%',           52, color: buyColor, bold: c.buyPressure >= 60),
+            _cell('${c.sellPressure}%',          52, color: sellColor, bold: c.sellPressure >= 60),
+            _cell(c.volSignal,                   100, color: volColor),
+            _cell(c.flow,                        120, color: flowColor, bold: !c.flow.contains('—')),
+            _cell(c.levelTag,                    120, color: c.levelTag.contains('Fresh') ? const Color(0xFF00C897) : c.levelTag.contains('Flip') ? Colors.amber : c.levelTag.contains('Weak') ? const Color(0xFFFF5252) : Colors.white54, bold: c.levelTag.isNotEmpty),
+            _cell(c.oiSignal,                    130, color: oiColor, bold: !c.oiSignal.contains('—')),
+            SizedBox(width: 52, child: Text(trendIcon,
+                style: TextStyle(color: trendColor, fontSize: 13))),
+            SizedBox(width: 100, child: _zoneBadge(c.zone, small: true)),
+            SizedBox(width: 60, child: Text(c.signal,
+                style: TextStyle(color: sigColor, fontSize: 12, fontWeight: FontWeight.bold))),
+            _cell(c.levelSignal,                 140, color: lsColor, bold: c.levelSignal.isNotEmpty),
+            _strongSignalBadge(c.strongSignal, c.strongScore, 110),
+            SizedBox(width: 200, child: Text(c.reason,
+                style: const TextStyle(color: Colors.white54, fontSize: 11),
+                overflow: TextOverflow.ellipsis)),
+          ],
+        ),
       ),
     );
   }

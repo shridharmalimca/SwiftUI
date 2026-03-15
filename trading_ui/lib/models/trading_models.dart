@@ -17,6 +17,7 @@ class CandleModel {
   final double midPct;
   final String midLabel;
   final String midRev;
+  final String levelTag;
   final int strongScore;
   final String strongSignal;
   final String oiSignal;
@@ -41,6 +42,7 @@ class CandleModel {
     this.midPct = 0.0,
     this.midLabel = '—',
     this.midRev = '',
+    this.levelTag = '',
     this.strongScore = 0,
     this.strongSignal = '',
     this.oiSignal = '—',
@@ -66,6 +68,7 @@ class CandleModel {
         midPct:       (j['mid_pct'] ?? 0).toDouble(),
         midLabel:     j['mid_label'] ?? '—',
         midRev:       j['mid_rev'] ?? '',
+        levelTag:     j['level_tag'] ?? '',
         strongScore:  (j['strong_score'] ?? 0).toInt(),
         strongSignal: j['strong_signal'] ?? '',
         oiSignal:     j['oi_signal'] ?? '—',

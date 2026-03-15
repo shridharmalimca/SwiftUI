@@ -1223,6 +1223,100 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             elif approached_from_above and cur_bullish and 1 <= consec_below <= 2:
                 c["mid_rev"] = "🟢 Buy Rev %s-%s" % (below[0], above[0])
 
+        # ── Level proximity + S/R flip tracking ───────────────────────────
+        # For each Camarilla level (and midpoints), track:
+        #   - first_touch: candle index where close first came within threshold
+        #   - broken: True if close crossed through the level
+        #   - side_before_break: 'above'/'below' — which side price was before breaking
+        # Threshold: 0.07% of price (~16 pts on NIFTY 23000)
+        lvl_history = {}  # key=level_name, val={touched, broken, side_before}
+        # Also track midpoints between adjacent levels
+        mid_levels = {}
+        for li in range(len(sorted_lvls) - 1):
+            lo_name, lo_val = sorted_lvls[li]
+            hi_name, hi_val = sorted_lvls[li + 1]
+            mid_name = "Mid %s-%s" % (lo_name, hi_name)
+            mid_val = (lo_val + hi_val) / 2
+            mid_levels[mid_name] = mid_val
+
+        all_level_pts = [(n, v) for n, v in sorted_lvls] + [(n, v) for n, v in mid_levels.items()]
+        all_level_pts.sort(key=lambda x: x[1])
+
+        for i, c in enumerate(candles):
+            cl = c.get("close", 0)
+            hi = c.get("high", 0)
+            lo = c.get("low", 0)
+            if cl <= 0:
+                c["level_tag"] = ""
+                continue
+
+            threshold = cl * 0.0007  # 0.07%
+            nearest_name = ""
+            nearest_dist = float("inf")
+            tag = ""
+
+            for lname, lval in all_level_pts:
+                dist = abs(cl - lval)
+                if dist < nearest_dist:
+                    nearest_dist = dist
+                    nearest_name = lname
+
+                # Initialize history
+                if lname not in lvl_history:
+                    lvl_history[lname] = {"touched": False, "broken": False,
+                                          "side_before": None, "touch_count": 0}
+                lh = lvl_history[lname]
+
+                # Determine if candle interacted with this level
+                near = dist <= threshold
+                # Check if price crossed through (wick or close)
+                crossed = (lo < lval < hi) or (lo <= lval <= hi)
+
+                if near or crossed:
+                    if not lh["touched"]:
+                        lh["touched"] = True
+                        lh["touch_count"] = 1
+                    else:
+                        lh["touch_count"] += 1
+
+                # Track breaks: close clearly on other side vs initial approach
+                if i > 0 and lh["touched"]:
+                    if lh["side_before"] is None:
+                        # Set initial side from first candle that touched
+                        prev_cl = candles[i - 1].get("close", 0)
+                        if prev_cl < lval:
+                            lh["side_before"] = "below"
+                        elif prev_cl > lval:
+                            lh["side_before"] = "above"
+                    # Detect break-through
+                    if lh["side_before"] == "below" and cl > lval + threshold:
+                        lh["broken"] = True
+                    elif lh["side_before"] == "above" and cl < lval - threshold:
+                        lh["broken"] = True
+
+            # Generate tag for nearest level if close enough
+            if nearest_dist <= threshold and nearest_name:
+                lh = lvl_history.get(nearest_name, {})
+                tc = lh.get("touch_count", 1)
+                broken = lh.get("broken", False)
+                side_before = lh.get("side_before")
+                is_mid = nearest_name.startswith("Mid ")
+
+                if broken:
+                    # S/R flip: was support (approached from above), now broken below → flip to resistance
+                    if side_before == "above" and cl < all_level_pts[[x[0] for x in all_level_pts].index(nearest_name)][1]:
+                        tag = "%s Flip-S" % nearest_name if is_mid else "%s Flip-S" % nearest_name
+                    else:
+                        tag = "%s Flip-R" % nearest_name if is_mid else "%s Flip-R" % nearest_name
+                elif tc == 1:
+                    tag = "%s Fresh" % nearest_name
+                elif tc <= 3:
+                    tag = "%s Retest(%d)" % (nearest_name, tc)
+                else:
+                    tag = "%s Weak(%d)" % (nearest_name, tc)
+
+            c["level_tag"] = tag
+
         for i, c in enumerate(candles):
             oi_now = c.get("oi", 0)
             if i == 0 or oi_now == 0:
@@ -1940,6 +2034,69 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                             enriched["mid_rev"] = "🔴 Sell Rev %s-%s" % (ws_below[0], ws_above[0])
                         elif fc > rc and cl_ws > prev_ws_cl and ws_above and 1 <= ws_consec_below <= 2:
                             enriched["mid_rev"] = "🟢 Buy Rev %s-%s" % (ws_below[0], ws_above[0])
+                    # Level proximity + S/R flip for WS candles
+                    enriched["level_tag"] = ""
+                    if cl_ws > 0:
+                        ws_threshold = cl_ws * 0.0007
+                        # Build all levels + midpoints
+                        ws_all_lvls = list(ws_lvls)
+                        ws_mid_lvls = []
+                        for li in range(len(ws_lvls) - 1):
+                            lo_n, lo_v = ws_lvls[li]
+                            hi_n, hi_v = ws_lvls[li + 1]
+                            ws_mid_lvls.append(("Mid %s-%s" % (lo_n, hi_n), (lo_v + hi_v) / 2))
+                        ws_all_pts = ws_all_lvls + ws_mid_lvls
+                        ws_all_pts.sort(key=lambda x: x[1])
+                        # Use state to track level history across candles
+                        if "lvl_history" not in state:
+                            state["lvl_history"] = {}
+                        ws_lh = state["lvl_history"]
+                        nearest_n = ""
+                        nearest_d = float("inf")
+                        for ln, lv_val in ws_all_pts:
+                            d = abs(cl_ws - lv_val)
+                            if d < nearest_d:
+                                nearest_d = d
+                                nearest_n = ln
+                            if ln not in ws_lh:
+                                ws_lh[ln] = {"touched": False, "broken": False, "side_before": None, "touch_count": 0}
+                            lhi = ws_lh[ln]
+                            near = d <= ws_threshold
+                            crossed = enriched.get("low", 0) < lv_val < enriched.get("high", 0)
+                            if near or crossed:
+                                if not lhi["touched"]:
+                                    lhi["touched"] = True
+                                    lhi["touch_count"] = 1
+                                else:
+                                    lhi["touch_count"] += 1
+                            if lhi["touched"]:
+                                if lhi["side_before"] is None and all_closed:
+                                    pc = all_closed[-1].get("close", 0)
+                                    if pc < lv_val:
+                                        lhi["side_before"] = "below"
+                                    elif pc > lv_val:
+                                        lhi["side_before"] = "above"
+                                if lhi["side_before"] == "below" and cl_ws > lv_val + ws_threshold:
+                                    lhi["broken"] = True
+                                elif lhi["side_before"] == "above" and cl_ws < lv_val - ws_threshold:
+                                    lhi["broken"] = True
+                        if nearest_d <= ws_threshold and nearest_n:
+                            lhi = ws_lh.get(nearest_n, {})
+                            tc = lhi.get("touch_count", 1)
+                            broken = lhi.get("broken", False)
+                            if broken:
+                                side_b = lhi.get("side_before")
+                                lv_val = dict(ws_all_pts).get(nearest_n, 0)
+                                if side_b == "above" and cl_ws < lv_val:
+                                    enriched["level_tag"] = "%s Flip-S" % nearest_n
+                                else:
+                                    enriched["level_tag"] = "%s Flip-R" % nearest_n
+                            elif tc == 1:
+                                enriched["level_tag"] = "%s Fresh" % nearest_n
+                            elif tc <= 3:
+                                enriched["level_tag"] = "%s Retest(%d)" % (nearest_n, tc)
+                            else:
+                                enriched["level_tag"] = "%s Weak(%d)" % (nearest_n, tc)
                     state["closed_candles"].append(enriched)
                     candle_event = {"type": "candle_close", "candle": enriched}
                     asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(candle_event)), loop)

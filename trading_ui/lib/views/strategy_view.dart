@@ -469,7 +469,7 @@ class _StrategyViewState extends State<StrategyView> {
               _cell(cells[10], 60,  header: header),   // Signal
               _cell(cells[11], 140, header: header),   // L.Signal
               _cell(cells[12], 110, header: header),   // Final
-              _cell(cells[13], 70,  header: header),   // Action
+              _cell(cells[13], 90,  header: header),   // Action
               SizedBox(width: 200, child: Text(cells[14],
                   style: TextStyle(
                       color: header ? Colors.white70 : Colors.white54,
@@ -549,7 +549,7 @@ class _StrategyViewState extends State<StrategyView> {
                 style: TextStyle(color: sigColor, fontSize: 12, fontWeight: FontWeight.bold))),
             _cell(c.levelSignal,                 140, color: lsColor, bold: c.levelSignal.isNotEmpty),
             _strongSignalBadge(c.strongSignal, c.strongScore, 110),
-            _tradeActionBadge(c.tradeAction, 70),
+            _tradeActionBadge(c.tradeAction, 90),
             SizedBox(width: 200, child: Text(c.reason,
                 style: const TextStyle(color: Colors.white54, fontSize: 11),
                 overflow: TextOverflow.ellipsis)),
@@ -602,44 +602,37 @@ class _StrategyViewState extends State<StrategyView> {
 
   Widget _tradeActionBadge(String action, double width) {
     Color bg, fg;
-    String icon;
-    if (action == 'ENTER') {
-      bg = const Color(0xFF00C897);
+    final isBuy = action.contains('BUY');
+    final isSell = action.contains('SELL');
+    if (action.startsWith('ENTER')) {
+      bg = isBuy ? const Color(0xFF00C897) : const Color(0xFFFF5252);
       fg = Colors.white;
-      icon = '▶ ';
-    } else if (action == 'HOLD') {
-      bg = const Color(0xFF387ADF);
-      fg = Colors.white;
-      icon = '◆ ';
-    } else if (action == 'EXIT') {
-      bg = Colors.orange;
-      fg = Colors.white;
-      icon = '⏹ ';
+    } else if (action.startsWith('HOLD')) {
+      bg = isBuy ? const Color(0xFF00C897).withOpacity(0.3) : const Color(0xFFFF5252).withOpacity(0.3);
+      fg = isBuy ? const Color(0xFF00C897) : const Color(0xFFFF5252);
     } else if (action == 'SKIP') {
       bg = Colors.white.withOpacity(0.08);
       fg = Colors.white30;
-      icon = '— ';
     } else if (action == 'WAIT') {
       bg = Colors.amber.withOpacity(0.15);
       fg = Colors.amber;
-      icon = '⏸ ';
     } else {
       bg = Colors.transparent;
       fg = Colors.white24;
-      icon = '';
     }
     return SizedBox(
       width: width,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
         decoration: BoxDecoration(
-          color: bg.withOpacity(action == 'ENTER' ? 0.85 : action == 'EXIT' ? 0.7 : 0.15),
+          color: bg.withOpacity(action.startsWith('ENTER') ? 0.85 : 0.15),
           borderRadius: BorderRadius.circular(4),
           border: Border.all(color: fg.withOpacity(0.4)),
         ),
-        child: Text('$icon$action',
+        child: Text(action,
             style: TextStyle(color: fg, fontSize: 9,
-                fontWeight: action == 'ENTER' ? FontWeight.bold : FontWeight.w500),
+                fontWeight: action.startsWith('ENTER') ? FontWeight.bold : FontWeight.w500),
+            textAlign: TextAlign.center,
             overflow: TextOverflow.ellipsis),
       ),
     );

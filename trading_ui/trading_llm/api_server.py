@@ -1009,6 +1009,7 @@ def _trade_action(candles: list) -> None:
     streak_start = 0
     for i in range(len(candles)):
         d = candles[i]["_dir"]
+        opp = "SELL" if d == "BUY" else "BUY"
         if i == 0:
             streak_start = 0
         elif d != candles[i - 1]["_dir"]:
@@ -1042,11 +1043,11 @@ def _trade_action(candles: list) -> None:
         if not is_flip:
             # Continuation candle
             if streak_pos >= 3:
-                candles[i]["trade_action"] = "EXIT"
+                candles[i]["trade_action"] = "ENTER %s" % opp
             elif score >= 60:
-                candles[i]["trade_action"] = "HOLD"
+                candles[i]["trade_action"] = "HOLD %s" % d
             else:
-                candles[i]["trade_action"] = "HOLD"
+                candles[i]["trade_action"] = "HOLD %s" % d
         else:
             # Flip candle — apply early reversal rules
             has_rejfail = "Rej Fail" in ls
@@ -1055,21 +1056,21 @@ def _trade_action(candles: list) -> None:
             has_break = ("Breakout" in ls or "Breakdown" in ls) and "False" not in ls
 
             if has_rejfail:
-                candles[i]["trade_action"] = "ENTER"
+                candles[i]["trade_action"] = "ENTER %s" % d
             elif score >= 60 and ls_agrees:
-                candles[i]["trade_action"] = "ENTER"
+                candles[i]["trade_action"] = "ENTER %s" % d
             elif score >= 60 and not ls:
-                candles[i]["trade_action"] = "ENTER"
+                candles[i]["trade_action"] = "ENTER %s" % d
             elif score >= 45 and ls_disagrees:
-                candles[i]["trade_action"] = "ENTER"
+                candles[i]["trade_action"] = "ENTER %s" % d
             elif score >= 60:
-                candles[i]["trade_action"] = "ENTER"
+                candles[i]["trade_action"] = "ENTER %s" % d
             elif has_break:
                 candles[i]["trade_action"] = "SKIP"
             elif score < 45 and ls_agrees:
                 candles[i]["trade_action"] = "SKIP"
             elif prev_streak_len == 2 and score >= 40:
-                candles[i]["trade_action"] = "ENTER"
+                candles[i]["trade_action"] = "ENTER %s" % d
             elif score < 45:
                 candles[i]["trade_action"] = "SKIP"
             else:
@@ -2195,6 +2196,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                         cur_dir = "SELL"
                     else:
                         cur_dir = "NEUTRAL"
+                    ws_opp = "SELL" if cur_dir == "BUY" else "BUY"
                     if "ws_streak_dir" not in state:
                         state["ws_streak_dir"] = ""
                         state["ws_streak_pos"] = 0
@@ -2219,9 +2221,9 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                         enriched["trade_action"] = "SKIP"
                     elif not ws_is_flip:
                         if ws_sp >= 3:
-                            enriched["trade_action"] = "EXIT"
+                            enriched["trade_action"] = "ENTER %s" % ws_opp
                         else:
-                            enriched["trade_action"] = "HOLD"
+                            enriched["trade_action"] = "HOLD %s" % cur_dir
                     else:
                         has_rejfail = "Rej Fail" in ws_ls
                         ls_agrees = ws_ls_dir == cur_dir
@@ -2229,21 +2231,21 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                         has_break = ("Breakout" in ws_ls or "Breakdown" in ws_ls) and "False" not in ws_ls
                         psl = state["ws_prev_streak_len"]
                         if has_rejfail:
-                            enriched["trade_action"] = "ENTER"
+                            enriched["trade_action"] = "ENTER %s" % cur_dir
                         elif ws_score >= 60 and ls_agrees:
-                            enriched["trade_action"] = "ENTER"
+                            enriched["trade_action"] = "ENTER %s" % cur_dir
                         elif ws_score >= 60 and not ws_ls:
-                            enriched["trade_action"] = "ENTER"
+                            enriched["trade_action"] = "ENTER %s" % cur_dir
                         elif ws_score >= 45 and ls_disagrees:
-                            enriched["trade_action"] = "ENTER"
+                            enriched["trade_action"] = "ENTER %s" % cur_dir
                         elif ws_score >= 60:
-                            enriched["trade_action"] = "ENTER"
+                            enriched["trade_action"] = "ENTER %s" % cur_dir
                         elif has_break:
                             enriched["trade_action"] = "SKIP"
                         elif ws_score < 45 and ls_agrees:
                             enriched["trade_action"] = "SKIP"
                         elif psl == 2 and ws_score >= 40:
-                            enriched["trade_action"] = "ENTER"
+                            enriched["trade_action"] = "ENTER %s" % cur_dir
                         elif ws_score < 45:
                             enriched["trade_action"] = "SKIP"
                         else:

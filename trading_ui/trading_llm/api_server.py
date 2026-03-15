@@ -1164,12 +1164,9 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             c["mid_label"] = (line1 + "\n" + line2).strip() if line2 else line1
 
             # Mid% Buy/Sell signal
-            # Sell:
-            #   1. dist >= 0.1 AND btwn >= 80 (price barely above level, near top of band = weak breakout)
-            #   2. Below midpoint (btwn < 25) + vol ok + candle dropping = continuation sell
-            # Buy:
-            #   1. dist <= -0.1 AND btwn <= 20 (price barely below level, near bottom of band = weak breakdown)
-            #   2. Above midpoint (btwn > 75) + vol ok + candle rising = continuation buy
+            # Sell: price very near level (|dist| <= 0.10) + near top of band (btwn >= 80)
+            # Buy:  price very near level (|dist| <= 0.10) + near bottom of band (btwn <= 20)
+            # Condition 2: continuation with volume + candle direction
             mid_sig = ""
             dist = c.get("mid_pct", 0)
             btwn = c.get("mid_between", 50)
@@ -1177,11 +1174,12 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             vol_ok = vol not in ("—", "Low Vol")
             candle_down = cl < c.get("open", cl)
             candle_up = cl > c.get("open", cl)
-            if btwn >= 80 and dist <= -0.50:
+            near_level = abs(dist) <= 0.10
+            if btwn >= 80 and near_level:
                 mid_sig = "🔴 SELL"
             elif btwn < 25 and vol_ok and candle_down:
                 mid_sig = "🔴 SELL"
-            elif btwn <= 20 and dist >= 0.50:
+            elif btwn <= 20 and near_level:
                 mid_sig = "🟢 BUY"
             elif btwn > 75 and vol_ok and candle_up:
                 mid_sig = "🟢 BUY"
@@ -2076,11 +2074,12 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     ws_mid_sig = ""
                     ws_candle_down = cl_ws < enriched.get("open", cl_ws)
                     ws_candle_up = cl_ws > enriched.get("open", cl_ws)
-                    if ws_btwn >= 80 and ws_dist <= -0.50:
+                    ws_near = abs(ws_dist) <= 0.10
+                    if ws_btwn >= 80 and ws_near:
                         ws_mid_sig = "🔴 SELL"
                     elif ws_btwn < 25 and ws_vol_ok and ws_candle_down:
                         ws_mid_sig = "🔴 SELL"
-                    elif ws_btwn <= 20 and ws_dist >= 0.50:
+                    elif ws_btwn <= 20 and ws_near:
                         ws_mid_sig = "🟢 BUY"
                     elif ws_btwn > 75 and ws_vol_ok and ws_candle_up:
                         ws_mid_sig = "🟢 BUY"

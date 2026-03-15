@@ -844,6 +844,53 @@ def step_trades(symbol: str, body: StepTradesRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+# ── Margin Calculation ────────────────────────────────────────────────────────
+
+class MarginRequest(BaseModel):
+    tradingsymbol: str
+    exchange: str = "NFO"
+    transaction_type: str = "SELL"
+    order_type: str = "MARKET"
+    quantity: int = 1
+    price: float = 0
+    product: str = "MIS"
+    variety: str = "regular"
+
+@app.post("/margins/order")
+def get_order_margin(body: MarginRequest):
+    """Calculate margin required for an order using Kite API."""
+    _require_auth()
+    try:
+        kite = _kite()
+        params = [{
+            "tradingsymbol": body.tradingsymbol,
+            "exchange": body.exchange,
+            "transaction_type": body.transaction_type,
+            "order_type": body.order_type,
+            "quantity": body.quantity,
+            "price": body.price,
+            "product": body.product,
+            "variety": body.variety,
+        }]
+        result = kite.order_margins(params)
+        if result and len(result) > 0:
+            m = result[0]
+            return {
+                "total": m.get("total", 0),
+                "type": m.get("type", ""),
+                "tradingsymbol": body.tradingsymbol,
+                "charges": {
+                    "total": m.get("charges", {}).get("total_charges", 0) if isinstance(m.get("charges"), dict) else 0,
+                },
+                "pnl": m.get("pnl", {}),
+            }
+        return {"total": 0, "error": "No margin data returned"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 # ── Camarilla Levels ──────────────────────────────────────────────────────────
 
 @app.get("/levels/{symbol}")

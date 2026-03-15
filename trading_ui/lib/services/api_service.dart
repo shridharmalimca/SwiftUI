@@ -325,6 +325,29 @@ class ApiService {
     return _parse(r);
   }
 
+  // ── Margins ─────────────────────────────────────────────────────────────────
+
+  Future<Map<String, dynamic>> getOrderMargin({
+    required String tradingsymbol,
+    String exchange = 'NFO',
+    String transactionType = 'SELL',
+    int quantity = 1,
+    double price = 0,
+  }) async {
+    final r = await http.post(Uri.parse('$_base/margins/order'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'tradingsymbol': tradingsymbol,
+          'exchange': exchange,
+          'transaction_type': transactionType,
+          'quantity': quantity,
+          'price': price,
+          'product': 'MIS',
+        }))
+        .timeout(const Duration(seconds: 10));
+    return _parse(r);
+  }
+
   // ── Health ───────────────────────────────────────────────────────────────────
 
   Future<bool> isServerReady() async {

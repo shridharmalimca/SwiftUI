@@ -1020,20 +1020,6 @@ class _StrategyViewState extends State<StrategyView> {
           Text('Step ${vm.stepIndex + 1}/${vm.stepTotal}',
               style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
           const SizedBox(width: 12),
-          // Prev button
-          InkWell(
-            onTap: vm.stepIndex > 0 ? () => vm.stepPrev() : null,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.08),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text('◀ Prev', style: TextStyle(
-                  color: vm.stepIndex > 0 ? Colors.white : Colors.white24, fontSize: 11)),
-            ),
-          ),
-          const SizedBox(width: 6),
           // Next button
           InkWell(
             onTap: vm.stepIndex < vm.stepTotal - 1
@@ -1052,6 +1038,20 @@ class _StrategyViewState extends State<StrategyView> {
             ),
           ),
           const SizedBox(width: 16),
+          // Expiry & strikes info
+          if (vm.stepExpiry.isNotEmpty) ...[
+            _tradeChip('Exp: ${vm.stepExpiry}', const Color(0xFF387ADF)),
+            const SizedBox(width: 6),
+            _tradeChip('CE: ${vm.stepStrikeCe}', Colors.redAccent),
+            const SizedBox(width: 4),
+            _tradeChip('PE: ${vm.stepStrikePe}', const Color(0xFF00C897)),
+            const SizedBox(width: 6),
+          ],
+          // Margin
+          if (vm.stepMargin > 0) ...[
+            _tradeChip('Margin: ₹${vm.stepMargin.toStringAsFixed(0)}', Colors.amber),
+            const SizedBox(width: 6),
+          ],
           // Trade stats
           _tradeChip('Open: $openTrades', Colors.orange),
           const SizedBox(width: 6),
@@ -1109,6 +1109,7 @@ class _StrategyViewState extends State<StrategyView> {
                     DataColumn(label: Text('Current')),
                     DataColumn(label: Text('TP')),
                     DataColumn(label: Text('SL')),
+                    DataColumn(label: Text('Margin')),
                     DataColumn(label: Text('P&L')),
                     DataColumn(label: Text('P&L ₹')),
                     DataColumn(label: Text('Status')),
@@ -1117,6 +1118,7 @@ class _StrategyViewState extends State<StrategyView> {
                   rows: vm.stepTrades.map((t) {
                     final pnl = (t['pnl'] ?? 0.0) as double;
                     final pnlTotal = (t['pnl_total'] ?? 0.0) as double;
+                    final margin = (t['margin'] ?? 0.0) as double;
                     final pnlColor = pnl > 0
                         ? const Color(0xFF00C897)
                         : (pnl < 0 ? Colors.redAccent : Colors.white54);
@@ -1130,6 +1132,7 @@ class _StrategyViewState extends State<StrategyView> {
                       DataCell(Text('₹${(t['current_price'] as double).toStringAsFixed(1)}', style: TextStyle(color: pnlColor, fontSize: 10))),
                       DataCell(Text('₹${(t['tp_price'] as double).toStringAsFixed(1)}', style: const TextStyle(color: Color(0xFF00C897), fontSize: 10))),
                       DataCell(Text('₹${(t['sl_price'] as double).toStringAsFixed(1)}', style: const TextStyle(color: Colors.redAccent, fontSize: 10))),
+                      DataCell(Text(margin > 0 ? '₹${margin.toStringAsFixed(0)}' : '—', style: const TextStyle(color: Colors.amber, fontSize: 10))),
                       DataCell(Text('${pnl >= 0 ? "+" : ""}${pnl.toStringAsFixed(1)}', style: TextStyle(color: pnlColor, fontSize: 10, fontWeight: FontWeight.w600))),
                       DataCell(Text('${pnlTotal >= 0 ? "+" : ""}₹${pnlTotal.toStringAsFixed(0)}', style: TextStyle(color: pnlColor, fontSize: 10, fontWeight: FontWeight.bold))),
                       DataCell(Text(isOpen ? 'OPEN' : 'CLOSED', style: TextStyle(color: isOpen ? Colors.orange : Colors.white54, fontSize: 10))),

@@ -31,7 +31,11 @@ class StrategyViewModel extends ChangeNotifier {
   int    _stepLotSize   = 1;
   String _stepCeSymbol  = '';
   String _stepPeSymbol  = '';
+  int    _stepStrikeCe  = 0;
+  int    _stepStrikePe  = 0;
+  String _stepExpiry    = '';
   double _stepTotalPnl  = 0;
+  double _stepMargin    = 0;
 
   StreamSubscription?  _candleSub;
   StreamSubscription?  _ltpSub;
@@ -59,6 +63,10 @@ class StrategyViewModel extends ChangeNotifier {
   double get stepTotalPnl  => _stepTotalPnl;
   String get stepCeSymbol  => _stepCeSymbol;
   String get stepPeSymbol  => _stepPeSymbol;
+  int    get stepStrikeCe  => _stepStrikeCe;
+  int    get stepStrikePe  => _stepStrikePe;
+  String get stepExpiry    => _stepExpiry;
+  double get stepMargin    => _stepMargin;
 
   StrategyViewModel(this._api, this._ws);
 
@@ -202,8 +210,12 @@ class StrategyViewModel extends ChangeNotifier {
       _stepLotSize = (data['lot_size'] ?? 1) as int;
       _stepCeSymbol = data['ce_symbol'] ?? '';
       _stepPeSymbol = data['pe_symbol'] ?? '';
+      _stepStrikeCe = (data['strike_ce'] ?? 0) as int;
+      _stepStrikePe = (data['strike_pe'] ?? 0) as int;
+      _stepExpiry = data['expiry'] ?? '';
       _stepTrades = [];
       _stepTotalPnl = 0;
+      _stepMargin = 0;
       _stepIndex = -1;
       _stepperActive = true;
       _statusMsg = 'Stepper ready — ${_stepCandles.length} candles. Press Next to begin.';
@@ -271,6 +283,8 @@ class StrategyViewModel extends ChangeNotifier {
           _stepTrades.add({
             'option_type': 'CE',
             'symbol': _stepCeSymbol,
+            'strike': _stepStrikeCe,
+            'expiry': _stepExpiry,
             'entry_price': cePrice,
             'current_price': cePrice,
             'exit_price': null,
@@ -284,8 +298,10 @@ class StrategyViewModel extends ChangeNotifier {
             'entry_time': sc['time'],
             'exit_time': null,
             'exit_reason': null,
-            'action': 'SELL CE',
+            'action': 'SELL $_stepStrikeCe CE',
+            'margin': 0.0,
           });
+          _fetchMargin(_stepCeSymbol, qty, cePrice);
         }
       } else if (action == 'BUY' && !hasOpen) {
         // Sell PE option
@@ -295,6 +311,8 @@ class StrategyViewModel extends ChangeNotifier {
           _stepTrades.add({
             'option_type': 'PE',
             'symbol': _stepPeSymbol,
+            'strike': _stepStrikePe,
+            'expiry': _stepExpiry,
             'entry_price': pePrice,
             'current_price': pePrice,
             'exit_price': null,
@@ -308,8 +326,10 @@ class StrategyViewModel extends ChangeNotifier {
             'entry_time': sc['time'],
             'exit_time': null,
             'exit_reason': null,
-            'action': 'SELL PE',
+            'action': 'SELL $_stepStrikePe PE',
+            'margin': 0.0,
           });
+          _fetchMargin(_stepPeSymbol, qty, pePrice);
         }
       }
     }
@@ -324,12 +344,22 @@ class StrategyViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void stepPrev() {
-    // Only allow going back to reset view position, trades stay
-    if (!_stepperActive || _stepIndex <= 0) return;
-    _stepIndex--;
-    _statusMsg = 'Step ${_stepIndex + 1}/${_stepCandles.length}';
-    notifyListeners();
+  Future<void> _fetchMargin(String tradingsymbol, int qty, double price) async {
+    try {
+      final data = await _api.getOrderMargin(
+        tradingsymbol: tradingsymbol,
+        quantity: qty,
+        price: price,
+      );
+      _stepMargin = (data['total'] as num?)?.toDouble() ?? 0;
+      // Update margin on last trade
+      if (_stepTrades.isNotEmpty) {
+        _stepTrades.last['margin'] = _stepMargin;
+      }
+      notifyListeners();
+    } catch (_) {
+      // Margin fetch is best-effort
+    }
   }
 
   void resetStepper() {

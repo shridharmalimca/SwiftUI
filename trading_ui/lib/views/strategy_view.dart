@@ -1076,7 +1076,7 @@ class _StrategyViewState extends State<StrategyView> {
 
   Widget _buildStepTradesCard(StrategyViewModel vm) {
     return Container(
-      constraints: const BoxConstraints(maxHeight: 140),
+      constraints: const BoxConstraints(maxHeight: 180),
       color: const Color(0xFF16213E),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1098,11 +1098,11 @@ class _StrategyViewState extends State<StrategyView> {
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: DataTable(
-                  columnSpacing: 12,
-                  headingRowHeight: 22,
-                  dataRowMinHeight: 26,
-                  dataRowMaxHeight: 26,
-                  headingTextStyle: const TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.w600),
+                  columnSpacing: 14,
+                  headingRowHeight: 26,
+                  dataRowMinHeight: 30,
+                  dataRowMaxHeight: 30,
+                  headingTextStyle: const TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.w600),
                   columns: const [
                     DataColumn(label: Text('Action')),
                     DataColumn(label: Text('Entry')),
@@ -1115,7 +1115,7 @@ class _StrategyViewState extends State<StrategyView> {
                     DataColumn(label: Text('Status')),
                     DataColumn(label: Text('Exit')),
                   ],
-                  rows: vm.stepTrades.map((t) {
+                  rows: vm.stepTrades.reversed.map((t) {
                     final pnl = (t['pnl'] as num?)?.toDouble() ?? 0.0;
                     final pnlTotal = (t['pnl_total'] as num?)?.toDouble() ?? 0.0;
                     final margin = (t['margin'] as num?)?.toDouble() ?? 0.0;
@@ -1131,16 +1131,16 @@ class _StrategyViewState extends State<StrategyView> {
                         ? Colors.redAccent
                         : const Color(0xFF00C897);
                     return DataRow(cells: [
-                      DataCell(Text(t['action'] ?? '', style: TextStyle(color: actionColor, fontSize: 10, fontWeight: FontWeight.bold))),
-                      DataCell(Text('₹${entryPrice.toStringAsFixed(1)}', style: const TextStyle(color: Colors.white70, fontSize: 10))),
-                      DataCell(Text('₹${curPrice.toStringAsFixed(1)}', style: TextStyle(color: pnlColor, fontSize: 10))),
-                      DataCell(Text('₹${tpPrice.toStringAsFixed(1)}', style: const TextStyle(color: Color(0xFF00C897), fontSize: 10))),
-                      DataCell(Text('₹${slPrice.toStringAsFixed(1)}', style: const TextStyle(color: Colors.redAccent, fontSize: 10))),
-                      DataCell(Text(margin > 0 ? '₹${margin.toStringAsFixed(0)}' : '—', style: const TextStyle(color: Colors.amber, fontSize: 10))),
-                      DataCell(Text('${pnl >= 0 ? "+" : ""}${pnl.toStringAsFixed(1)}', style: TextStyle(color: pnlColor, fontSize: 10, fontWeight: FontWeight.w600))),
-                      DataCell(Text('${pnlTotal >= 0 ? "+" : ""}₹${pnlTotal.toStringAsFixed(0)}', style: TextStyle(color: pnlColor, fontSize: 10, fontWeight: FontWeight.bold))),
-                      DataCell(Text(isOpen ? 'OPEN' : 'CLOSED', style: TextStyle(color: isOpen ? Colors.orange : Colors.white54, fontSize: 10))),
-                      DataCell(Text(t['exit_reason'] ?? '—', style: const TextStyle(color: Colors.white54, fontSize: 10))),
+                      DataCell(Text(t['action'] ?? '', style: TextStyle(color: actionColor, fontSize: 11, fontWeight: FontWeight.bold))),
+                      DataCell(Text('₹${entryPrice.toStringAsFixed(1)}', style: const TextStyle(color: Colors.white70, fontSize: 11))),
+                      DataCell(Text('₹${curPrice.toStringAsFixed(1)}', style: TextStyle(color: pnlColor, fontSize: 11))),
+                      DataCell(Text('₹${tpPrice.toStringAsFixed(1)}', style: const TextStyle(color: Color(0xFF00C897), fontSize: 11))),
+                      DataCell(Text('₹${slPrice.toStringAsFixed(1)}', style: const TextStyle(color: Colors.redAccent, fontSize: 11))),
+                      DataCell(Text(margin > 0 ? '₹${margin.toStringAsFixed(0)}' : '—', style: const TextStyle(color: Colors.amber, fontSize: 11))),
+                      DataCell(Text('${pnl >= 0 ? "+" : ""}${pnl.toStringAsFixed(1)}', style: TextStyle(color: pnlColor, fontSize: 11, fontWeight: FontWeight.w600))),
+                      DataCell(Text('${pnlTotal >= 0 ? "+" : ""}₹${pnlTotal.toStringAsFixed(0)}', style: TextStyle(color: pnlColor, fontSize: 11, fontWeight: FontWeight.bold))),
+                      DataCell(Text(isOpen ? 'OPEN' : 'CLOSED', style: TextStyle(color: isOpen ? Colors.orange : Colors.white54, fontSize: 11))),
+                      DataCell(Text(t['exit_reason'] ?? '—', style: const TextStyle(color: Colors.white54, fontSize: 11))),
                     ]);
                   }).toList(),
                 ),

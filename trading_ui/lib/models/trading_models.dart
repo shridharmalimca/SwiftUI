@@ -16,6 +16,7 @@ class CandleModel {
   final String flow;
   final String midRev;
   final String levelTag;
+  final String levelSignal;
   final int strongScore;
   final String strongSignal;
   final String oiSignal;
@@ -39,6 +40,7 @@ class CandleModel {
     this.flow = '—',
     this.midRev = '',
     this.levelTag = '',
+    this.levelSignal = '',
     this.strongScore = 0,
     this.strongSignal = '',
     this.oiSignal = '—',
@@ -63,6 +65,7 @@ class CandleModel {
         flow:         j['flow'] ?? '—',
         midRev:       j['mid_rev'] ?? '',
         levelTag:     j['level_tag'] ?? '',
+        levelSignal:  j['level_signal'] ?? '',
         strongScore:  (j['strong_score'] ?? 0).toInt(),
         strongSignal: j['strong_signal'] ?? '',
         oiSignal:     j['oi_signal'] ?? '—',

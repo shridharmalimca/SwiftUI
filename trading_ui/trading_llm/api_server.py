@@ -1294,6 +1294,57 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
 
             c["level_tag"] = tag
 
+        # ── Level Signal: rejection / breakout / breakdown ─────────────────
+        # For each candle, check price position within band and previous candle direction.
+        # Rejection: price within 30% of band edge + candle reverses.
+        # Breakout/Breakdown: price crossed into a different band than previous candle.
+        for i, c in enumerate(candles):
+            c["level_signal"] = ""
+            cl = c.get("close", 0)
+            opn = c.get("open", 0)
+            if i < 1 or cl <= 0:
+                continue
+            prev = candles[i - 1]
+            prev_cl = prev.get("close", 0)
+            # Find band for current candle
+            cur_below = cur_above = None
+            for name, val in sorted_lvls:
+                if val <= cl:
+                    cur_below = (name, val)
+                if val >= cl and cur_above is None:
+                    cur_above = (name, val)
+            # Find band for previous candle
+            prev_below = prev_above = None
+            for name, val in sorted_lvls:
+                if val <= prev_cl:
+                    prev_below = (name, val)
+                if val >= prev_cl and prev_above is None:
+                    prev_above = (name, val)
+            # Direction from previous candle
+            was_rising = prev_cl > prev.get("open", prev_cl)
+            was_falling = prev_cl < prev.get("open", prev_cl)
+            cur_bullish = cl > opn
+            cur_bearish = cl < opn
+
+            # Breakout / Breakdown: price moved to a different band
+            if cur_above and prev_above and cur_below and prev_below:
+                if cur_below[1] > prev_below[1] and cur_above[1] > prev_above[1]:
+                    c["level_signal"] = "🟢 Breakout %s" % prev_above[0]
+                    continue
+                elif cur_below[1] < prev_below[1] and cur_above[1] < prev_above[1]:
+                    c["level_signal"] = "🔴 Breakdown %s" % prev_below[0]
+                    continue
+
+            # Rejection within same band
+            if cur_below and cur_above and cur_below[0] != cur_above[0]:
+                rng = cur_above[1] - cur_below[1]
+                if rng > 0:
+                    band_pct = (cl - cur_below[1]) / rng * 100
+                    if was_rising and band_pct >= 70 and cur_bearish:
+                        c["level_signal"] = "🔴 Sell Rej %s" % cur_above[0]
+                    elif was_falling and band_pct <= 30 and cur_bullish:
+                        c["level_signal"] = "🟢 Buy Rej %s" % cur_below[0]
+
         for i, c in enumerate(candles):
             oi_now = c.get("oi", 0)
             if i == 0 or oi_now == 0:
@@ -2064,6 +2115,40 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                                 enriched["level_tag"] = "%s Retest(%d)" % (nearest_n, tc)
                             else:
                                 enriched["level_tag"] = "%s Weak(%d)" % (nearest_n, tc)
+                    # Level Signal for WS candles
+                    enriched["level_signal"] = ""
+                    if all_closed:
+                        ws_prev_c = all_closed[-1]
+                        ws_prev_cl = ws_prev_c.get("close", 0)
+                        ws_cur_below = ws_cur_above = None
+                        for nm, vl in ws_lvls:
+                            if vl <= cl_ws:
+                                ws_cur_below = (nm, vl)
+                            if vl >= cl_ws and ws_cur_above is None:
+                                ws_cur_above = (nm, vl)
+                        ws_prev_below = ws_prev_above = None
+                        for nm, vl in ws_lvls:
+                            if vl <= ws_prev_cl:
+                                ws_prev_below = (nm, vl)
+                            if vl >= ws_prev_cl and ws_prev_above is None:
+                                ws_prev_above = (nm, vl)
+                        ws_was_rising = ws_prev_cl > ws_prev_c.get("open", ws_prev_cl)
+                        ws_was_falling = ws_prev_cl < ws_prev_c.get("open", ws_prev_cl)
+                        ws_cur_bull = cl_ws > enriched.get("open", cl_ws)
+                        ws_cur_bear = cl_ws < enriched.get("open", cl_ws)
+                        if ws_cur_above and ws_prev_above and ws_cur_below and ws_prev_below:
+                            if ws_cur_below[1] > ws_prev_below[1] and ws_cur_above[1] > ws_prev_above[1]:
+                                enriched["level_signal"] = "🟢 Breakout %s" % ws_prev_above[0]
+                            elif ws_cur_below[1] < ws_prev_below[1] and ws_cur_above[1] < ws_prev_above[1]:
+                                enriched["level_signal"] = "🔴 Breakdown %s" % ws_prev_below[0]
+                        if not enriched["level_signal"] and ws_cur_below and ws_cur_above and ws_cur_below[0] != ws_cur_above[0]:
+                            ws_rng = ws_cur_above[1] - ws_cur_below[1]
+                            if ws_rng > 0:
+                                ws_bp = (cl_ws - ws_cur_below[1]) / ws_rng * 100
+                                if ws_was_rising and ws_bp >= 70 and ws_cur_bear:
+                                    enriched["level_signal"] = "🔴 Sell Rej %s" % ws_cur_above[0]
+                                elif ws_was_falling and ws_bp <= 30 and ws_cur_bull:
+                                    enriched["level_signal"] = "🟢 Buy Rej %s" % ws_cur_below[0]
                     state["closed_candles"].append(enriched)
                     candle_event = {"type": "candle_close", "candle": enriched}
                     asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(candle_event)), loop)

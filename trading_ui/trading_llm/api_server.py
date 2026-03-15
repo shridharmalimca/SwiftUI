@@ -1329,17 +1329,17 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             # Breakout / Breakdown: price moved to a different band
             # Low volume breakout/breakdown = false signal → reverse it
             vol = c.get("vol_signal", "—")
-            low_vol = vol in ("—", "Low Vol")
+            low_vol = vol == "—" or "LOW" in vol
             if cur_above and prev_above and cur_below and prev_below:
                 if cur_below[1] > prev_below[1] and cur_above[1] > prev_above[1]:
                     if low_vol:
-                        c["level_signal"] = "🔴 False BO %s" % prev_above[0]
+                        c["level_signal"] = "🔴 False BO %s(SELL)" % prev_above[0]
                     else:
                         c["level_signal"] = "🟢 Breakout %s" % prev_above[0]
                     continue
                 elif cur_below[1] < prev_below[1] and cur_above[1] < prev_above[1]:
                     if low_vol:
-                        c["level_signal"] = "🟢 False BD %s" % prev_below[0]
+                        c["level_signal"] = "🟢 False BD %s(BUY)" % prev_below[0]
                     else:
                         c["level_signal"] = "🔴 Breakdown %s" % prev_below[0]
                     continue
@@ -1354,10 +1354,10 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
                 if prev_body > 0:
                     pct_of_prev = (cl - prev_body_lo) / prev_body * 100
                     if "Buy Rej" in prev_sig and pct_of_prev < 40:
-                        c["level_signal"] = "🔴 Rej Failed"
+                        c["level_signal"] = "🔴 Rej Fail(SELL)"
                         continue
                     elif "Sell Rej" in prev_sig and pct_of_prev > 60:
-                        c["level_signal"] = "🟢 Rej Failed"
+                        c["level_signal"] = "🟢 Rej Fail(BUY)"
                         continue
 
             # Rejection within same band
@@ -2170,16 +2170,16 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                         ws_cur_bull = cl_ws > enriched.get("open", cl_ws)
                         ws_cur_bear = cl_ws < enriched.get("open", cl_ws)
                         ws_vol = enriched.get("vol_signal", "—")
-                        ws_low_vol = ws_vol in ("—", "Low Vol")
+                        ws_low_vol = ws_vol == "—" or "LOW" in ws_vol
                         if ws_cur_above and ws_prev_above and ws_cur_below and ws_prev_below:
                             if ws_cur_below[1] > ws_prev_below[1] and ws_cur_above[1] > ws_prev_above[1]:
                                 if ws_low_vol:
-                                    enriched["level_signal"] = "🔴 False BO %s" % ws_prev_above[0]
+                                    enriched["level_signal"] = "🔴 False BO %s(SELL)" % ws_prev_above[0]
                                 else:
                                     enriched["level_signal"] = "🟢 Breakout %s" % ws_prev_above[0]
                             elif ws_cur_below[1] < ws_prev_below[1] and ws_cur_above[1] < ws_prev_above[1]:
                                 if ws_low_vol:
-                                    enriched["level_signal"] = "🟢 False BD %s" % ws_prev_below[0]
+                                    enriched["level_signal"] = "🟢 False BD %s(BUY)" % ws_prev_below[0]
                                 else:
                                     enriched["level_signal"] = "🔴 Breakdown %s" % ws_prev_below[0]
                         # Rejection follow-through check
@@ -2192,9 +2192,9 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                                 if ws_pb > 0:
                                     ws_pct_prev = (cl_ws - ws_pb_lo) / ws_pb * 100
                                     if "Buy Rej" in ws_prev_sig and ws_pct_prev < 40:
-                                        enriched["level_signal"] = "🔴 Rej Failed"
+                                        enriched["level_signal"] = "🔴 Rej Fail(SELL)"
                                     elif "Sell Rej" in ws_prev_sig and ws_pct_prev > 60:
-                                        enriched["level_signal"] = "🟢 Rej Failed"
+                                        enriched["level_signal"] = "🟢 Rej Fail(BUY)"
                         if not enriched["level_signal"] and ws_cur_below and ws_cur_above and ws_cur_below[0] != ws_cur_above[0]:
                             ws_rng = ws_cur_above[1] - ws_cur_below[1]
                             ws_hi = enriched.get("high", cl_ws)

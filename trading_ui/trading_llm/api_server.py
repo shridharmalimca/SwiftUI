@@ -2173,9 +2173,25 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
 
                 closed = on_tick(price, ts)
 
-                # LTP update
+                # LTP update with current forming candle
                 zone = camarilla.signal_from_price(lv, price)
-                ltp_event = {"type": "ltp", "ltp": price, "zone": zone, "time": ts.strftime("%H:%M:%S")}
+                cur_candle = state["current"]
+                cur_time = ""
+                if cur_candle and hasattr(cur_candle["time"], "strftime"):
+                    cur_time = cur_candle["time"].strftime("%H:%M")
+                elif cur_candle:
+                    cur_time = str(cur_candle["time"])
+                ltp_event = {
+                    "type": "ltp", "ltp": price, "zone": zone,
+                    "time": ts.strftime("%H:%M:%S"),
+                    "current_candle": {
+                        "time": cur_time,
+                        "open": cur_candle["open"] if cur_candle else 0,
+                        "high": cur_candle["high"] if cur_candle else 0,
+                        "low": cur_candle["low"] if cur_candle else 0,
+                        "close": cur_candle["close"] if cur_candle else 0,
+                    } if cur_candle else None,
+                }
                 asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(ltp_event)), loop)
 
                 # Update open positions P&L from option ticks

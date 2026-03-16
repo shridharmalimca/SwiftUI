@@ -305,9 +305,22 @@ class _StrategyViewState extends State<StrategyView> {
         // Rows (newest first, tappable to expand)
         Expanded(
           child: ListView.builder(
-            itemCount: vm.candles.length,
+            itemCount: vm.candles.length + (vm.liveActive && vm.liveCurrentCandle != null ? 1 : 0),
             itemBuilder: (_, i) {
-              final realIdx = vm.candles.length - 1 - i;
+              final hasLiveCandle = vm.liveActive && vm.liveCurrentCandle != null;
+              // First row is the live forming candle
+              if (hasLiveCandle && i == 0) {
+                final c = vm.liveCurrentCandle!;
+                return Container(
+                  decoration: BoxDecoration(
+                    border: Border.all(color: const Color(0xFF00C897).withOpacity(0.5), width: 1),
+                    color: const Color(0xFF00C897).withOpacity(0.05),
+                  ),
+                  child: _candleRow(c, isLive: true),
+                );
+              }
+              final adjustedI = hasLiveCandle ? i - 1 : i;
+              final realIdx = vm.candles.length - 1 - adjustedI;
               final c = vm.candles[realIdx];
               final isExpanded = _expandedIdx == realIdx;
               final isStep = vm.stepperActive && realIdx == vm.stepIndex;
@@ -381,6 +394,19 @@ class _StrategyViewState extends State<StrategyView> {
                 style: TextStyle(
                     color: _signalColor(lastCandle.signal),
                     fontSize: 12, fontWeight: FontWeight.bold)),
+          ],
+          // Show live trades count
+          if (vm.stepTrades.any((t) => t['status'] == 'OPEN')) ...[
+            const SizedBox(width: 16),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.amber.withOpacity(0.2),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text('${vm.stepTrades.where((t) => t['status'] == 'OPEN').length} OPEN',
+                  style: const TextStyle(color: Colors.amber, fontSize: 10, fontWeight: FontWeight.bold)),
+            ),
           ],
         ],
       ),
@@ -498,7 +524,7 @@ class _StrategyViewState extends State<StrategyView> {
         ),
       );
 
-  Widget _candleRow(CandleModel c, {bool highlight = false}) {
+  Widget _candleRow(CandleModel c, {bool highlight = false, bool isLive = false}) {
     final sigColor = _signalColor(c.signal);
     final trendIcon = c.trend == 'UP' ? '▲' : c.trend == 'DOWN' ? '▼' : '—';
     final trendColor = c.trend == 'UP'

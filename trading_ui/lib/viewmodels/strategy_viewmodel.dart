@@ -114,10 +114,14 @@ class StrategyViewModel extends ChangeNotifier {
 
   // ── Live WebSocket ────────────────────────────────────────────────────────
 
+  CandleModel? _liveCurrentCandle;  // forming candle
+  CandleModel? get liveCurrentCandle => _liveCurrentCandle;
+
   void startLive() {
     _cancelSubs();
     _ws.connect(_symbol, exchange: _exchange, interval: _interval);
     _liveActive = true;
+    _liveCurrentCandle = null;
     _statusMsg  = 'Live feed active — waiting for candles...';
     notifyListeners();
 
@@ -129,12 +133,43 @@ class StrategyViewModel extends ChangeNotifier {
 
     _candleSub = _ws.candleStream.listen((candle) {
       _candles.add(candle);
+      _liveCurrentCandle = null;  // reset forming candle on close
+      // Auto-place trade on candle close if signal present
+      _onLiveCandleClose(candle);
       notifyListeners();
     });
 
     _ltpSub = _ws.ltpStream.listen((data) {
-      _ltp     = (data['ltp'] ?? 0).toDouble();
+      _ltp     = (data['ltp'] as num?)?.toDouble() ?? 0;
       _ltpZone = data['zone'] ?? '';
+      // Update current forming candle
+      final cc = data['current_candle'];
+      if (cc != null && cc is Map) {
+        _liveCurrentCandle = CandleModel(
+          time: cc['time']?.toString() ?? '',
+          open: (cc['open'] as num?)?.toDouble() ?? 0,
+          high: (cc['high'] as num?)?.toDouble() ?? 0,
+          low: (cc['low'] as num?)?.toDouble() ?? 0,
+          close: (cc['close'] as num?)?.toDouble() ?? 0,
+          volume: 0,
+          zone: _ltpZone,
+          signal: '',
+          strategy: '',
+          reason: '',
+          trend: '',
+          volSignal: '',
+          buyPressure: 0,
+          sellPressure: 0,
+          flow: '',
+          levelTag: '',
+          levelSignal: '',
+          strongScore: 0,
+          strongSignal: '',
+          tradeAction: '',
+        );
+      }
+      // Update open trade P&L with live LTP
+      _updateLiveTradePnl();
       notifyListeners();
     });
 
@@ -143,6 +178,92 @@ class StrategyViewModel extends ChangeNotifier {
       _liveActive = false;
       notifyListeners();
     });
+  }
+
+  /// Auto-place trade when a live candle closes with BUY/SELL trade_action
+  void _onLiveCandleClose(CandleModel candle) {
+    final action = candle.tradeAction;
+    if (action != 'BUY' && action != 'SELL') return;
+
+    final wantType = action == 'SELL' ? 'CE' : 'PE';
+    // Don't duplicate if same type already open
+    final hasSameOpen = _stepTrades.any(
+      (t) => t['status'] == 'OPEN' && t['option_type'] == wantType);
+    if (hasSameOpen) return;
+
+    // Use candle close as proxy entry price (real option price needs live option feed)
+    final entryPrice = candle.close;
+    if (entryPrice <= 0) return;
+
+    final gap = _symbol == 'BANKNIFTY' ? 100 : 50;
+    final atm = (entryPrice / gap).round() * gap;
+    final otm = _stepOtmLevel > 0 ? _stepOtmLevel : 3;
+    final strike = wantType == 'CE' ? atm + gap * otm : atm - gap * otm;
+
+    _stepTrades.add({
+      'option_type': wantType,
+      'symbol': '${_symbol}_${wantType}(live)',
+      'strike': strike,
+      'expiry': '',
+      'entry_price': entryPrice,
+      'current_price': entryPrice,
+      'exit_price': null,
+      'tp_price': (entryPrice * (1 - 20.0 / 100) * 100).round() / 100.0,
+      'sl_price': (entryPrice * (1 + 20.0 / 100) * 100).round() / 100.0,
+      'qty': 1,
+      'lots': 1,
+      'pnl': 0.0,
+      'pnl_total': 0.0,
+      'max_profit_pct': 0.0,
+      'sl_trailing': false,
+      'status': 'OPEN',
+      'entry_time': candle.time,
+      'exit_time': null,
+      'exit_reason': null,
+      'action': 'SELL $strike $wantType',
+      'margin': 0.0,
+    });
+    _statusMsg = 'Live trade: SELL $strike $wantType @ ₹${entryPrice.toStringAsFixed(1)}';
+  }
+
+  /// Update P&L for open live trades using current LTP as proxy price
+  void _updateLiveTradePnl() {
+    if (_ltp <= 0) return;
+    for (final t in _stepTrades) {
+      if (t['status'] != 'OPEN') continue;
+      final entry = (t['entry_price'] as num?)?.toDouble() ?? 0;
+      if (entry <= 0) continue;
+      // For sold options: profit = entry - current
+      t['current_price'] = _ltp;
+      final pnlPct = ((entry - _ltp) / entry) * 100;
+      t['pnl'] = pnlPct;
+      // Trailing SL check
+      final maxProfit = (t['max_profit_pct'] as num?)?.toDouble() ?? 0;
+      if (pnlPct > maxProfit) t['max_profit_pct'] = pnlPct;
+      if (pnlPct >= 8.0) {
+        final steps = ((pnlPct - 8.0) / 2.0).floor();
+        var trailPct = 3.0 + steps * 2.0;
+        if (trailPct > 7.0) trailPct = 7.0;
+        final trailSl = entry * (1 + trailPct / 100);
+        final currentSl = (t['sl_price'] as num?)?.toDouble() ?? double.infinity;
+        if (trailSl < currentSl) {
+          t['sl_price'] = trailSl;
+          t['sl_trailing'] = true;
+        }
+      }
+      // Check TP/SL hit
+      final tpPrice = (t['tp_price'] as num?)?.toDouble() ?? 0;
+      final slPrice = (t['sl_price'] as num?)?.toDouble() ?? double.infinity;
+      if (tpPrice > 0 && _ltp <= tpPrice) {
+        t['status'] = 'CLOSED';
+        t['exit_price'] = _ltp;
+        t['exit_reason'] = 'TP HIT';
+      } else if (_ltp >= slPrice) {
+        t['status'] = 'CLOSED';
+        t['exit_price'] = _ltp;
+        t['exit_reason'] = t['sl_trailing'] == true ? 'TRAIL SL' : 'SL HIT';
+      }
+    }
   }
 
   void stopLive() {

@@ -2330,6 +2330,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
 
         def _on_ticks(ws, ticks):
             for tick in ticks:
+              try:
                 if tick["instrument_token"] != tok:
                     continue
                 price = tick.get("last_price", 0)
@@ -2348,13 +2349,24 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                 if cur_candle:
                     c_time = cur_candle["time"].strftime("%H:%M") if hasattr(cur_candle["time"], "strftime") else str(cur_candle["time"])
                     live_dict = {**cur_candle, "time": c_time}
-                    enriched_live = _ws_enrich_full(live_dict, commit=False)
+                    try:
+                        enriched_live = _ws_enrich_full(live_dict, commit=False)
+                    except Exception:
+                        enriched_live = {**live_dict, "zone": zone, "signal": "", "strategy": "",
+                                         "reason": "", "trend": "—", "vol_signal": "—",
+                                         "buy_pressure": 50, "sell_pressure": 50, "flow": "—",
+                                         "level_tag": "", "level_signal": "", "oi_signal": "—",
+                                         "strong_score": 0, "strong_signal": "", "trade_action": ""}
                 ltp_event = {
                     "type": "ltp", "ltp": price, "zone": zone,
                     "time": ts.strftime("%H:%M:%S"),
                     "current_candle": enriched_live,
                 }
-                asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(ltp_event)), loop)
+                try:
+                    ltp_json = json.dumps(ltp_event, default=str)
+                except Exception:
+                    ltp_json = json.dumps({"type": "ltp", "ltp": price, "zone": zone, "time": ts.strftime("%H:%M:%S"), "current_candle": None})
+                asyncio.run_coroutine_threadsafe(websocket.send_text(ltp_json), loop)
 
                 # Update open positions P&L from option ticks
                 opt_price = tick.get("last_price", 0)
@@ -2396,7 +2408,10 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     enriched = _ws_enrich_full(candle, commit=True)
                     state["closed_candles"].append(enriched)
                     candle_event = {"type": "candle_close", "candle": enriched}
-                    asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(candle_event)), loop)
+                    asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(candle_event, default=str)), loop)
+              except Exception as e:
+                import traceback
+                traceback.print_exc()
 
         def _on_connect(ws, resp):
             # Subscribe to underlying + any open position option tokens

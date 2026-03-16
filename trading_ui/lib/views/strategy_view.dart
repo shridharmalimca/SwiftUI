@@ -1186,7 +1186,18 @@ class _StrategyViewState extends State<StrategyView> {
                             ),
                           )
                         : Text('CLOSED', style: const TextStyle(color: Colors.white54, fontSize: 11))),
-                      DataCell(Text(t['exit_reason'] ?? '—', style: const TextStyle(color: Colors.white54, fontSize: 11))),
+                      DataCell(Text(
+                        t['exit_reason'] != null
+                            ? '${t['exit_reason']} ${pnl >= 0 ? "+" : ""}${pnl.toStringAsFixed(1)}%'
+                            : '—',
+                        style: TextStyle(
+                          color: t['exit_reason'] == null
+                              ? Colors.white54
+                              : (pnl >= 0 ? const Color(0xFF00C897) : Colors.redAccent),
+                          fontSize: 11,
+                          fontWeight: t['exit_reason'] != null ? FontWeight.w600 : FontWeight.normal,
+                        ),
+                      )),
                     ]);
                   }).toList(),
                 ),
@@ -1316,8 +1327,17 @@ class _StrategyViewState extends State<StrategyView> {
         child: Text(p.status,
             style: TextStyle(color: statusColor, fontSize: 9, fontWeight: FontWeight.w600)),
       )),
-      DataCell(Text(p.exitReason ?? '—',
-          style: TextStyle(color: _reasonColor(p.exitReason), fontSize: 10))),
+      DataCell(Text(
+          p.exitReason != null
+              ? '${p.exitReason} ${p.pnl >= 0 ? "+" : ""}${p.pnl.toStringAsFixed(1)}%'
+              : '—',
+          style: TextStyle(
+            color: p.exitReason == null
+                ? Colors.white54
+                : (p.pnl >= 0 ? const Color(0xFF00C897) : Colors.redAccent),
+            fontSize: 10,
+            fontWeight: p.exitReason != null ? FontWeight.w600 : FontWeight.normal,
+          ))),
       DataCell(p.isOpen
           ? InkWell(
               onTap: () => tvm.closePosition(p.id),

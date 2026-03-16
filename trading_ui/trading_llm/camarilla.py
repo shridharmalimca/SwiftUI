@@ -67,6 +67,7 @@ class CamarillaLevels:
 
     def as_dict(self) -> dict:
         # H1/H2/S1/S2 excluded — too close to central PP zone, no signal value
+        # TC/BC excluded — CPR levels removed from signal conditions
         return {
             "prev_high":  round(self.high,  2),
             "prev_low":   round(self.low,   2),
@@ -76,9 +77,7 @@ class CamarillaLevels:
             "H5": round(self.h5, 2),
             "H4": round(self.h4, 2),
             "H3": round(self.h3, 2),
-            "TC": round(self.tc, 2),
             "PP": round(self.pp, 2),
-            "BC": round(self.bc, 2),
             "S3": round(self.s3, 2),
             "S4": round(self.s4, 2),
             "S5": round(self.s5, 2),

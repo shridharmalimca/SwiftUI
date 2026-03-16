@@ -54,7 +54,7 @@ def _get_level_map(levels: dict) -> List[tuple]:
     Returns sorted list of (level_name, level_price) from Camarilla levels dict.
     Ordered from highest to lowest for iteration.
     """
-    keys = ["H7", "H6", "H5", "H4", "H3", "TC", "PP", "BC", "S3", "S4", "S5", "S6", "S7"]
+    keys = ["H7", "H6", "H5", "H4", "H3", "PP", "S3", "S4", "S5", "S6", "S7"]
     result = []
     for k in keys:
         if k in levels and levels[k]:
@@ -90,8 +90,8 @@ def detect_breakouts(candles: List[dict], levels: dict,
     buffer = atr_val * 0.1  # 10% of ATR as noise filter
 
     for lname, lprice in level_map:
-        is_resistance = lname.startswith("H") or lname == "TC"
-        is_support = lname.startswith("S") or lname == "BC"
+        is_resistance = lname.startswith("H")
+        is_support = lname.startswith("S")
 
         consec_above = 0
         consec_below = 0
@@ -386,8 +386,8 @@ def detect_touch_reversals(candles: List[dict], levels: dict,
     touch_buffer = atr_val * 0.05  # tight touch zone
 
     for lname, lprice in level_map:
-        is_resistance = lname.startswith("H") or lname == "TC"
-        is_support = lname.startswith("S") or lname == "BC"
+        is_resistance = lname.startswith("H")
+        is_support = lname.startswith("S")
 
         for i, c in enumerate(candles):
             high = c["high"]
@@ -495,8 +495,8 @@ def detect_momentum_breaks(candles: List[dict], levels: dict,
     triggered_buy = set()
 
     for lname, lprice in level_map:
-        is_resistance = lname.startswith("H") or lname == "TC"
-        is_support = lname.startswith("S") or lname == "BC"
+        is_resistance = lname.startswith("H")
+        is_support = lname.startswith("S")
 
         for i in range(1, len(candles)):
             prev = candles[i - 1]
@@ -627,7 +627,7 @@ def compute_zone_stats(candles: List[dict], levels: dict,
                     moves_after.append(move)
 
                     # If level is resistance, continuation = price goes up, reversal = drops
-                    if lname.startswith("H") or lname == "TC":
+                    if lname.startswith("H"):
                         if next_close > lprice:
                             continuations += 1
                         else:

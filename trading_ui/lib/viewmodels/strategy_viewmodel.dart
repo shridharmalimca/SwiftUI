@@ -117,6 +117,16 @@ class StrategyViewModel extends ChangeNotifier {
   CandleModel? _liveCurrentCandle;  // forming candle
   CandleModel? get liveCurrentCandle => _liveCurrentCandle;
 
+  // Live option strike tracking
+  Map<String, dynamic> _liveStrikeInfo = {};
+  Timer? _liveStrikeTimer;
+
+  int get liveCeStrike => (_liveStrikeInfo['ce_strike'] as num?)?.toInt() ?? 0;
+  int get livePeStrike => (_liveStrikeInfo['pe_strike'] as num?)?.toInt() ?? 0;
+  double get liveCeLtp => (_liveStrikeInfo['ce_ltp'] as num?)?.toDouble() ?? 0;
+  double get livePeLtp => (_liveStrikeInfo['pe_ltp'] as num?)?.toDouble() ?? 0;
+  String get liveExpiry => _liveStrikeInfo['expiry']?.toString() ?? '';
+
   void startLive() {
     _cancelSubs();
     _ws.connect(_symbol, exchange: _exchange, interval: _interval);
@@ -124,6 +134,13 @@ class StrategyViewModel extends ChangeNotifier {
     _liveCurrentCandle = null;
     _statusMsg  = 'Live feed active — waiting for candles...';
     notifyListeners();
+
+    // Fetch initial live strikes + refresh every 5s
+    _refreshLiveStrikes();
+    _liveStrikeTimer?.cancel();
+    _liveStrikeTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (_liveActive) _refreshLiveStrikes();
+    });
 
     _levelsSub = _ws.levelsStream.listen((lv) {
       _levels = lv;
@@ -133,21 +150,22 @@ class StrategyViewModel extends ChangeNotifier {
 
     _candleSub = _ws.candleStream.listen((candle) {
       _candles.add(candle);
-      _liveCurrentCandle = null;  // reset forming candle on close
-      // Auto-place trade on candle close if signal present
-      _onLiveCandleClose(candle);
+      _liveCurrentCandle = null;
+      // Refresh strikes then place trade with real option prices
+      _refreshLiveStrikes().then((_) {
+        _onLiveCandleClose(candle);
+        notifyListeners();
+      });
       notifyListeners();
     });
 
     _ltpSub = _ws.ltpStream.listen((data) {
       _ltp     = (data['ltp'] as num?)?.toDouble() ?? 0;
       _ltpZone = data['zone'] ?? '';
-      // Update current forming candle (now fully enriched from backend)
       final cc = data['current_candle'];
       if (cc != null && cc is Map) {
         _liveCurrentCandle = CandleModel.fromJson(Map<String, dynamic>.from(cc));
       }
-      // Update open trade P&L with live LTP
       _updateLiveTradePnl();
       notifyListeners();
     });
@@ -159,31 +177,38 @@ class StrategyViewModel extends ChangeNotifier {
     });
   }
 
+  Future<void> _refreshLiveStrikes() async {
+    try {
+      final otm = _stepOtmLevel > 0 ? _stepOtmLevel : 3;
+      _liveStrikeInfo = await _api.getLiveStrikes(_symbol, otm: otm);
+      _updateLiveTradePnl();
+      notifyListeners();
+    } catch (_) {}
+  }
+
   /// Auto-place trade when a live candle closes with BUY/SELL trade_action
   void _onLiveCandleClose(CandleModel candle) {
     final action = candle.tradeAction;
     if (action != 'BUY' && action != 'SELL') return;
 
     final wantType = action == 'SELL' ? 'CE' : 'PE';
-    // Don't duplicate if same type already open
     final hasSameOpen = _stepTrades.any(
-      (t) => t['status'] == 'OPEN' && t['option_type'] == wantType);
+      (t) => t['option_type'] == wantType &&
+             (t['status'] == 'OPEN' || t['exit_time'] == candle.time));
     if (hasSameOpen) return;
 
-    // Use candle close as proxy entry price (real option price needs live option feed)
-    final entryPrice = candle.close;
-    if (entryPrice <= 0) return;
-
-    final gap = _symbol == 'BANKNIFTY' ? 100 : 50;
-    final atm = (entryPrice / gap).round() * gap;
-    final otm = _stepOtmLevel > 0 ? _stepOtmLevel : 3;
-    final strike = wantType == 'CE' ? atm + gap * otm : atm - gap * otm;
+    // Use real option price from live strikes API
+    final strike = wantType == 'CE' ? liveCeStrike : livePeStrike;
+    final entryPrice = wantType == 'CE' ? liveCeLtp : livePeLtp;
+    if (entryPrice <= 0 || strike <= 0) return;
 
     _stepTrades.add({
       'option_type': wantType,
-      'symbol': '${_symbol}_${wantType}(live)',
+      'symbol': wantType == 'CE'
+          ? (_liveStrikeInfo['ce_symbol'] ?? '${_symbol}_${strike}CE')
+          : (_liveStrikeInfo['pe_symbol'] ?? '${_symbol}_${strike}PE'),
       'strike': strike,
-      'expiry': '',
+      'expiry': liveExpiry,
       'entry_price': entryPrice,
       'current_price': entryPrice,
       'exit_price': null,
@@ -205,18 +230,18 @@ class StrategyViewModel extends ChangeNotifier {
     _statusMsg = 'Live trade: SELL $strike $wantType @ ₹${entryPrice.toStringAsFixed(1)}';
   }
 
-  /// Update P&L for open live trades using current LTP as proxy price
+  /// Update P&L for open live trades using real option prices
   void _updateLiveTradePnl() {
-    if (_ltp <= 0) return;
     for (final t in _stepTrades) {
       if (t['status'] != 'OPEN') continue;
       final entry = (t['entry_price'] as num?)?.toDouble() ?? 0;
       if (entry <= 0) continue;
-      // For sold options: profit = entry - current
-      t['current_price'] = _ltp;
-      final pnlPct = ((entry - _ltp) / entry) * 100;
+      final optType = t['option_type'];
+      final currentOptPrice = optType == 'CE' ? liveCeLtp : livePeLtp;
+      if (currentOptPrice <= 0) continue;
+      t['current_price'] = currentOptPrice;
+      final pnlPct = ((entry - currentOptPrice) / entry) * 100;
       t['pnl'] = pnlPct;
-      // Trailing SL check
       final maxProfit = (t['max_profit_pct'] as num?)?.toDouble() ?? 0;
       if (pnlPct > maxProfit) t['max_profit_pct'] = pnlPct;
       if (pnlPct >= 8.0) {
@@ -230,16 +255,15 @@ class StrategyViewModel extends ChangeNotifier {
           t['sl_trailing'] = true;
         }
       }
-      // Check TP/SL hit
       final tpPrice = (t['tp_price'] as num?)?.toDouble() ?? 0;
       final slPrice = (t['sl_price'] as num?)?.toDouble() ?? double.infinity;
-      if (tpPrice > 0 && _ltp <= tpPrice) {
+      if (tpPrice > 0 && currentOptPrice <= tpPrice) {
         t['status'] = 'CLOSED';
-        t['exit_price'] = _ltp;
+        t['exit_price'] = currentOptPrice;
         t['exit_reason'] = 'TP HIT';
-      } else if (_ltp >= slPrice) {
+      } else if (currentOptPrice >= slPrice) {
         t['status'] = 'CLOSED';
-        t['exit_price'] = _ltp;
+        t['exit_price'] = currentOptPrice;
         t['exit_reason'] = t['sl_trailing'] == true ? 'TRAIL SL' : 'SL HIT';
       }
     }
@@ -248,6 +272,7 @@ class StrategyViewModel extends ChangeNotifier {
   void stopLive() {
     _ws.disconnect(shouldReconnect: false);
     _cancelSubs();
+    _liveStrikeTimer?.cancel();
     _liveActive = false;
     _statusMsg  = 'Live feed stopped';
     notifyListeners();

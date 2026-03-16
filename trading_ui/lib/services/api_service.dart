@@ -225,6 +225,13 @@ class ApiService {
     return _parse(r);
   }
 
+  Future<Map<String, dynamic>> getLiveStrikes(String underlying, {int otm = 3}) async {
+    final r = await http.get(Uri.parse(
+            '$_base/options/live-strikes/$underlying?otm=$otm'))
+        .timeout(const Duration(seconds: 10));
+    return _parse(r);
+  }
+
   Future<Map<String, dynamic>> placeTrade({
     required String underlying,
     required String expiry,

@@ -402,6 +402,17 @@ class _StrategyViewState extends State<StrategyView> {
                   style: const TextStyle(color: Colors.amber, fontSize: 10, fontWeight: FontWeight.bold)),
             ),
           ],
+          // Show live CE/PE strikes + option prices
+          if (vm.liveCeStrike > 0) ...[
+            const SizedBox(width: 16),
+            Text('CE ${vm.liveCeStrike}: ₹${vm.liveCeLtp.toStringAsFixed(1)}',
+                style: const TextStyle(color: Color(0xFF00C897), fontSize: 10, fontWeight: FontWeight.bold)),
+          ],
+          if (vm.livePeStrike > 0) ...[
+            const SizedBox(width: 10),
+            Text('PE ${vm.livePeStrike}: ₹${vm.livePeLtp.toStringAsFixed(1)}',
+                style: const TextStyle(color: Color(0xFFFF5252), fontSize: 10, fontWeight: FontWeight.bold)),
+          ],
         ],
       ),
     );

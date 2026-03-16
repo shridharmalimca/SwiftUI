@@ -142,31 +142,10 @@ class StrategyViewModel extends ChangeNotifier {
     _ltpSub = _ws.ltpStream.listen((data) {
       _ltp     = (data['ltp'] as num?)?.toDouble() ?? 0;
       _ltpZone = data['zone'] ?? '';
-      // Update current forming candle
+      // Update current forming candle (now fully enriched from backend)
       final cc = data['current_candle'];
       if (cc != null && cc is Map) {
-        _liveCurrentCandle = CandleModel(
-          time: cc['time']?.toString() ?? '',
-          open: (cc['open'] as num?)?.toDouble() ?? 0,
-          high: (cc['high'] as num?)?.toDouble() ?? 0,
-          low: (cc['low'] as num?)?.toDouble() ?? 0,
-          close: (cc['close'] as num?)?.toDouble() ?? 0,
-          volume: 0,
-          zone: _ltpZone,
-          signal: '',
-          strategy: '',
-          reason: '',
-          trend: '',
-          volSignal: '',
-          buyPressure: 0,
-          sellPressure: 0,
-          flow: '',
-          levelTag: '',
-          levelSignal: '',
-          strongScore: 0,
-          strongSignal: '',
-          tradeAction: '',
-        );
+        _liveCurrentCandle = CandleModel.fromJson(Map<String, dynamic>.from(cc));
       }
       // Update open trade P&L with live LTP
       _updateLiveTradePnl();

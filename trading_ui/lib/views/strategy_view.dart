@@ -578,7 +578,7 @@ class _StrategyViewState extends State<StrategyView> {
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
         child: Row(
           children: [
-            _cell(c.time,                        130),
+            _cell(isLive ? '🔄 ${c.time}' : c.time, 130, color: isLive ? const Color(0xFF00C897) : null),
             _cell(c.close.toStringAsFixed(2),    72, bold: true),
             _cell('${c.buyPressure}%',           52, color: buyColor, bold: c.buyPressure >= 60),
             _cell('${c.sellPressure}%',          52, color: sellColor, bold: c.sellPressure >= 60),

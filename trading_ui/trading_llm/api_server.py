@@ -436,6 +436,98 @@ def options_strikes(underlying: str, expiry: str, otm_count: int = 6):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.get("/options/live-strikes/{underlying}")
+def options_live_strikes(underlying: str, otm: int = 3):
+    """Return dynamic CE/PE strikes + live option LTP based on current spot price."""
+    _require_auth()
+    try:
+        kite = _kite()
+        instruments = _get_nfo_instruments()
+        # Get spot price
+        if not any(c.isdigit() for c in underlying):
+            fut = get_near_month_futures(kite, underlying)
+            spot = kite.ltp([f"NFO:{fut['tradingsymbol']}"])[f"NFO:{fut['tradingsymbol']}"]["last_price"]
+        else:
+            spot = kite.ltp([f"NFO:{underlying}"])[f"NFO:{underlying}"]["last_price"]
+
+        # Compute OTM strikes
+        gaps = {"BANKNIFTY": 100, "NIFTY": 50, "FINNIFTY": 50, "MIDCPNIFTY": 25}
+        gap = gaps.get(underlying.upper(), 50)
+        atm = round(spot / gap) * gap
+        ce_strike = int(atm + gap * otm)
+        pe_strike = int(atm - gap * otm)
+
+        # Find nearest expiry
+        today = datetime.date.today()
+        expiries = sorted(set(
+            inst["expiry"] for inst in instruments
+            if inst["name"].upper() == underlying.upper()
+            and inst["instrument_type"] in ("CE", "PE")
+            and inst["expiry"] >= today
+        ))
+        if not expiries:
+            raise HTTPException(status_code=404, detail="No expiries found")
+        exp_date = expiries[0]
+
+        # Find option instruments
+        ce_inst = pe_inst = None
+        for inst in instruments:
+            if (inst["name"].upper() == underlying.upper()
+                    and inst["expiry"] == exp_date
+                    and inst["strike"] == ce_strike
+                    and inst["instrument_type"] == "CE"):
+                ce_inst = inst
+            if (inst["name"].upper() == underlying.upper()
+                    and inst["expiry"] == exp_date
+                    and inst["strike"] == pe_strike
+                    and inst["instrument_type"] == "PE"):
+                pe_inst = inst
+
+        # Get live LTP for both
+        tokens = []
+        if ce_inst:
+            tokens.append(f"NFO:{ce_inst['tradingsymbol']}")
+        if pe_inst:
+            tokens.append(f"NFO:{pe_inst['tradingsymbol']}")
+        quotes = kite.quote(tokens) if tokens else {}
+
+        ce_ltp = 0.0
+        pe_ltp = 0.0
+        ce_token = 0
+        pe_token = 0
+        ce_symbol = ""
+        pe_symbol = ""
+        if ce_inst:
+            q = quotes.get(f"NFO:{ce_inst['tradingsymbol']}", {})
+            ce_ltp = q.get("last_price", 0)
+            ce_token = ce_inst["instrument_token"]
+            ce_symbol = ce_inst["tradingsymbol"]
+        if pe_inst:
+            q = quotes.get(f"NFO:{pe_inst['tradingsymbol']}", {})
+            pe_ltp = q.get("last_price", 0)
+            pe_token = pe_inst["instrument_token"]
+            pe_symbol = pe_inst["tradingsymbol"]
+
+        return {
+            "spot": spot,
+            "atm": atm,
+            "gap": gap,
+            "expiry": exp_date.isoformat(),
+            "ce_strike": ce_strike,
+            "pe_strike": pe_strike,
+            "ce_ltp": ce_ltp,
+            "pe_ltp": pe_ltp,
+            "ce_token": ce_token,
+            "pe_token": pe_token,
+            "ce_symbol": ce_symbol,
+            "pe_symbol": pe_symbol,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 # ── Trade Execution Endpoints ─────────────────────────────────────────────────
 
 class PlaceTradeRequest(BaseModel):

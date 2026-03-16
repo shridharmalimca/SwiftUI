@@ -40,7 +40,7 @@ class _StrategyViewState extends State<StrategyView> {
           // 1. Trade config card (horizontal)
           _buildTradeConfigCard(tvm),
           // 2. Positions card (collapsible) or step trades
-          if (vm.stepperActive && vm.stepTrades.isNotEmpty)
+          if ((vm.stepperActive || vm.liveActive) && vm.stepTrades.isNotEmpty)
             _buildStepTradesCard(vm)
           else if (tvm.positions.isNotEmpty)
             _buildPositionsCard(tvm),
@@ -311,13 +311,7 @@ class _StrategyViewState extends State<StrategyView> {
               // First row is the live forming candle
               if (hasLiveCandle && i == 0) {
                 final c = vm.liveCurrentCandle!;
-                return Container(
-                  decoration: BoxDecoration(
-                    border: Border.all(color: const Color(0xFF00C897).withOpacity(0.5), width: 1),
-                    color: const Color(0xFF00C897).withOpacity(0.05),
-                  ),
-                  child: _candleRow(c, isLive: true),
-                );
+                return _candleRow(c, isLive: true);
               }
               final adjustedI = hasLiveCandle ? i - 1 : i;
               final realIdx = vm.candles.length - 1 - adjustedI;

@@ -238,8 +238,8 @@ class ApiService {
     required int strike,
     required String optionType,
     int lots = 1,
-    double tpPct = 50,
-    double slPct = 30,
+    double tpPct = 20,
+    double slPct = 20,
   }) async {
     final r = await http.post(Uri.parse('$_base/trade/place'),
         headers: {'Content-Type': 'application/json'},
@@ -278,8 +278,8 @@ class ApiService {
     required int strike,
     required String optionType,
     int lots = 1,
-    double tpPct = 50,
-    double slPct = 30,
+    double tpPct = 20,
+    double slPct = 20,
     String date = '',
   }) async {
     var url = '$_base/trade/simulate';
@@ -308,8 +308,8 @@ class ApiService {
     int interval = 15,
     String? date,
     int lots = 1,
-    double tpPct = 50,
-    double slPct = 30,
+    double tpPct = 20,
+    double slPct = 20,
     int otmLevel = 3,
   }) async {
     final body = <String, dynamic>{

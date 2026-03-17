@@ -138,7 +138,7 @@ class StrategyViewModel extends ChangeNotifier {
     // Fetch initial live strikes + refresh every 5s
     _refreshLiveStrikes();
     _liveStrikeTimer?.cancel();
-    _liveStrikeTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+    _liveStrikeTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (_liveActive) _refreshLiveStrikes();
     });
 
@@ -166,6 +166,11 @@ class StrategyViewModel extends ChangeNotifier {
       if (cc != null && cc is Map) {
         _liveCurrentCandle = CandleModel.fromJson(Map<String, dynamic>.from(cc));
       }
+      // Real-time option LTPs from WS (streamed on every tick)
+      final wsCeLtp = (data['ce_ltp'] as num?)?.toDouble() ?? 0;
+      final wsPeLtp = (data['pe_ltp'] as num?)?.toDouble() ?? 0;
+      if (wsCeLtp > 0) _liveStrikeInfo['ce_ltp'] = wsCeLtp;
+      if (wsPeLtp > 0) _liveStrikeInfo['pe_ltp'] = wsPeLtp;
       _updateLiveTradePnl();
       notifyListeners();
     });

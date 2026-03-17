@@ -2420,21 +2420,99 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
         kws = KiteTicker(_state["api_key"], access_token)
         loop = asyncio.get_event_loop()
 
+        # ── Resolve CE/PE option tokens for real-time option price streaming ──
+        opt_state = {"ce_token": 0, "pe_token": 0, "ce_ltp": 0.0, "pe_ltp": 0.0,
+                     "ce_symbol": "", "pe_symbol": "", "ce_strike": 0, "pe_strike": 0}
+        try:
+            instruments = _get_nfo_instruments()
+            base_sym = symbol.upper()
+            gaps = {"BANKNIFTY": 100, "NIFTY": 50, "FINNIFTY": 50, "MIDCPNIFTY": 25}
+            gap = gaps.get(base_sym, 50)
+            spot = kite.ltp([f"NFO:{sym}"])[f"NFO:{sym}"]["last_price"]
+            atm = round(spot / gap) * gap
+            default_otm = 3
+            ce_strike = int(atm + gap * default_otm)
+            pe_strike = int(atm - gap * default_otm)
+            today = datetime.date.today()
+            expiries = sorted(set(
+                inst["expiry"] for inst in instruments
+                if inst["name"].upper() == base_sym
+                and inst["instrument_type"] in ("CE", "PE")
+                and inst["expiry"] >= today
+            ))
+            exp_date = expiries[0] if expiries else None
+            if exp_date:
+                for inst in instruments:
+                    if inst["name"].upper() == base_sym and inst["expiry"] == exp_date:
+                        if inst["strike"] == ce_strike and inst["instrument_type"] == "CE":
+                            opt_state["ce_token"] = inst["instrument_token"]
+                            opt_state["ce_symbol"] = inst["tradingsymbol"]
+                            opt_state["ce_strike"] = ce_strike
+                        if inst["strike"] == pe_strike and inst["instrument_type"] == "PE":
+                            opt_state["pe_token"] = inst["instrument_token"]
+                            opt_state["pe_symbol"] = inst["tradingsymbol"]
+                            opt_state["pe_strike"] = pe_strike
+        except Exception as e:
+            print(f"[WS] Could not resolve option tokens: {e}")
+
         def _on_ticks(ws, ticks):
             for tick in ticks:
               try:
-                if tick["instrument_token"] != tok:
+                itok = tick["instrument_token"]
+                tick_price = tick.get("last_price", 0)
+                if not tick_price:
                     continue
-                price = tick.get("last_price", 0)
-                if not price:
+
+                # ── Option tick → update tracked option LTPs ──
+                if itok == opt_state["ce_token"]:
+                    opt_state["ce_ltp"] = tick_price
+                if itok == opt_state["pe_token"]:
+                    opt_state["pe_ltp"] = tick_price
+
+                # ── Only process underlying token for candle building ──
+                if itok != tok:
+                    # Still send option price updates for position tracking
+                    for pos in _positions:
+                        if pos["status"] == "OPEN" and pos["token"] == itok:
+                            pos["current_price"] = tick_price
+                            pnl = pos["entry_price"] - tick_price
+                            pos["pnl"] = round(pnl, 2)
+                            pos["pnl_total"] = round(pnl * pos["qty"], 2)
+                            pnl_event = {
+                                "type": "position_update",
+                                "id": pos["id"],
+                                "current_price": tick_price,
+                                "pnl": pos["pnl"],
+                                "pnl_total": pos["pnl_total"],
+                            }
+                            asyncio.run_coroutine_threadsafe(
+                                websocket.send_text(json.dumps(pnl_event)), loop)
+                            if tick_price >= pos["sl_price"]:
+                                pos["exit_price"] = tick_price
+                                pos["status"] = "CLOSED"
+                                ts_now = datetime.datetime.now()
+                                pos["exit_time"] = ts_now.isoformat()
+                                pos["exit_reason"] = "SL"
+                                asyncio.run_coroutine_threadsafe(
+                                    websocket.send_text(json.dumps({"type": "position_closed", "position": pos})), loop)
+                            elif tick_price <= pos["tp_price"]:
+                                pos["exit_price"] = tick_price
+                                pos["status"] = "CLOSED"
+                                ts_now = datetime.datetime.now()
+                                pos["exit_time"] = ts_now.isoformat()
+                                pos["exit_reason"] = "TP"
+                                asyncio.run_coroutine_threadsafe(
+                                    websocket.send_text(json.dumps({"type": "position_closed", "position": pos})), loop)
                     continue
+
+                price = tick_price
                 ts = tick.get("timestamp") or datetime.datetime.now()
                 if isinstance(ts, str):
                     ts = datetime.datetime.fromisoformat(ts)
 
                 closed = on_tick(price, ts)
 
-                # LTP update with fully enriched forming candle
+                # LTP update with fully enriched forming candle + option LTPs
                 zone = camarilla.signal_from_price(lv, price)
                 cur_candle = state["current"]
                 enriched_live = None
@@ -2453,45 +2531,15 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     "type": "ltp", "ltp": price, "zone": zone,
                     "time": ts.strftime("%H:%M:%S"),
                     "current_candle": enriched_live,
+                    "ce_ltp": opt_state["ce_ltp"],
+                    "pe_ltp": opt_state["pe_ltp"],
                 }
                 try:
                     ltp_json = json.dumps(ltp_event, default=str)
                 except Exception:
-                    ltp_json = json.dumps({"type": "ltp", "ltp": price, "zone": zone, "time": ts.strftime("%H:%M:%S"), "current_candle": None})
+                    ltp_json = json.dumps({"type": "ltp", "ltp": price, "zone": zone, "time": ts.strftime("%H:%M:%S"),
+                                           "current_candle": None, "ce_ltp": opt_state["ce_ltp"], "pe_ltp": opt_state["pe_ltp"]})
                 asyncio.run_coroutine_threadsafe(websocket.send_text(ltp_json), loop)
-
-                # Update open positions P&L from option ticks
-                opt_price = tick.get("last_price", 0)
-                for pos in _positions:
-                    if pos["status"] == "OPEN" and pos["token"] == tick["instrument_token"]:
-                        pos["current_price"] = opt_price
-                        pnl = pos["entry_price"] - opt_price
-                        pos["pnl"] = round(pnl, 2)
-                        pos["pnl_total"] = round(pnl * pos["qty"], 2)
-                        pnl_event = {
-                            "type": "position_update",
-                            "id": pos["id"],
-                            "current_price": opt_price,
-                            "pnl": pos["pnl"],
-                            "pnl_total": pos["pnl_total"],
-                        }
-                        asyncio.run_coroutine_threadsafe(
-                            websocket.send_text(json.dumps(pnl_event)), loop)
-                        # Auto SL/TP check
-                        if opt_price >= pos["sl_price"]:
-                            pos["exit_price"] = opt_price
-                            pos["status"] = "CLOSED"
-                            pos["exit_time"] = ts.isoformat()
-                            pos["exit_reason"] = "SL"
-                            asyncio.run_coroutine_threadsafe(
-                                websocket.send_text(json.dumps({"type": "position_closed", "position": pos})), loop)
-                        elif opt_price <= pos["tp_price"]:
-                            pos["exit_price"] = opt_price
-                            pos["status"] = "CLOSED"
-                            pos["exit_time"] = ts.isoformat()
-                            pos["exit_reason"] = "TP"
-                            asyncio.run_coroutine_threadsafe(
-                                websocket.send_text(json.dumps({"type": "position_closed", "position": pos})), loop)
 
                 if closed:
                     c_time = closed["time"].strftime("%H:%M") if hasattr(closed["time"], "strftime") else str(closed["time"])
@@ -2506,8 +2554,12 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                 traceback.print_exc()
 
         def _on_connect(ws, resp):
-            # Subscribe to underlying + any open position option tokens
+            # Subscribe to underlying + CE/PE option tokens + any open position tokens
             tokens_to_sub = [tok]
+            if opt_state["ce_token"] and opt_state["ce_token"] not in tokens_to_sub:
+                tokens_to_sub.append(opt_state["ce_token"])
+            if opt_state["pe_token"] and opt_state["pe_token"] not in tokens_to_sub:
+                tokens_to_sub.append(opt_state["pe_token"])
             for pos in _positions:
                 if pos["status"] == "OPEN" and pos["token"] not in tokens_to_sub:
                     tokens_to_sub.append(pos["token"])

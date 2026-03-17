@@ -536,8 +536,8 @@ class PlaceTradeRequest(BaseModel):
     strike: int
     option_type: str   # CE or PE
     lots: int = 1
-    tp_pct: float = 50.0
-    sl_pct: float = 30.0
+    tp_pct: float = 20.0
+    sl_pct: float = 20.0
 
 class CloseTradeRequest(BaseModel):
     exit_reason: str = "MANUAL"  # MANUAL, SL, TP, SL_TRAIL, SIGNAL_FLIP
@@ -811,8 +811,8 @@ class StepTradesRequest(BaseModel):
     interval: int = 15
     date: Optional[str] = None
     lots: int = 1
-    tp_pct: float = 50.0
-    sl_pct: float = 30.0
+    tp_pct: float = 20.0
+    sl_pct: float = 20.0
     otm_level: int = 3
 
 

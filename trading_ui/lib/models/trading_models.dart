@@ -78,12 +78,24 @@ class LevelsModel {
   final String expiry;
   final Map<String, double> levels;
   final Map<String, double> prevDay;
+  final int ceStrike;
+  final int peStrike;
+  final String ceSymbol;
+  final String peSymbol;
+  final int ceToken;
+  final int peToken;
 
   const LevelsModel({
     required this.symbol,
     required this.expiry,
     required this.levels,
     required this.prevDay,
+    this.ceStrike = 0,
+    this.peStrike = 0,
+    this.ceSymbol = '',
+    this.peSymbol = '',
+    this.ceToken = 0,
+    this.peToken = 0,
   });
 
   factory LevelsModel.fromJson(Map<String, dynamic> j) => LevelsModel(
@@ -93,6 +105,12 @@ class LevelsModel {
             (j['levels'] as Map? ?? {}).map((k, v) => MapEntry(k.toString(), v is num ? v.toDouble() : double.tryParse(v.toString()) ?? 0.0))),
         prevDay: Map<String, double>.from(
             (j['prev_day'] as Map? ?? {}).map((k, v) => MapEntry(k.toString(), v is num ? v.toDouble() : double.tryParse(v.toString()) ?? 0.0))),
+        ceStrike: (j['ce_strike'] as num?)?.toInt() ?? 0,
+        peStrike: (j['pe_strike'] as num?)?.toInt() ?? 0,
+        ceSymbol: j['ce_symbol'] ?? '',
+        peSymbol: j['pe_symbol'] ?? '',
+        ceToken:  (j['ce_token'] as num?)?.toInt() ?? 0,
+        peToken:  (j['pe_token'] as num?)?.toInt() ?? 0,
       );
 }
 

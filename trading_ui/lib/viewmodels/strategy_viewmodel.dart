@@ -119,7 +119,6 @@ class StrategyViewModel extends ChangeNotifier {
 
   // Live option strike tracking
   Map<String, dynamic> _liveStrikeInfo = {};
-  Timer? _liveStrikeTimer;
 
   int get liveCeStrike => (_liveStrikeInfo['ce_strike'] as num?)?.toInt() ?? 0;
   int get livePeStrike => (_liveStrikeInfo['pe_strike'] as num?)?.toInt() ?? 0;
@@ -135,15 +134,19 @@ class StrategyViewModel extends ChangeNotifier {
     _statusMsg  = 'Live feed active — waiting for candles...';
     notifyListeners();
 
-    // Fetch initial live strikes + refresh every 5s
-    _refreshLiveStrikes();
-    _liveStrikeTimer?.cancel();
-    _liveStrikeTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (_liveActive) _refreshLiveStrikes();
-    });
-
     _levelsSub = _ws.levelsStream.listen((lv) {
       _levels = lv;
+      // Populate strike info from WS init event (no HTTP calls needed)
+      _liveStrikeInfo = {
+        'ce_strike': lv.ceStrike,
+        'pe_strike': lv.peStrike,
+        'ce_symbol': lv.ceSymbol,
+        'pe_symbol': lv.peSymbol,
+        'ce_token': lv.ceToken,
+        'pe_token': lv.peToken,
+        'ce_ltp': 0.0,
+        'pe_ltp': 0.0,
+      };
       _statusMsg = 'Connected: ${lv.symbol}';
       notifyListeners();
     });
@@ -151,11 +154,8 @@ class StrategyViewModel extends ChangeNotifier {
     _candleSub = _ws.candleStream.listen((candle) {
       _candles.add(candle);
       _liveCurrentCandle = null;
-      // Refresh strikes then place trade with real option prices
-      _refreshLiveStrikes().then((_) {
-        _onLiveCandleClose(candle);
-        notifyListeners();
-      });
+      // Place trade using real-time WS option prices (no HTTP call needed)
+      _onLiveCandleClose(candle);
       notifyListeners();
     });
 
@@ -180,15 +180,6 @@ class StrategyViewModel extends ChangeNotifier {
       _liveActive = false;
       notifyListeners();
     });
-  }
-
-  Future<void> _refreshLiveStrikes() async {
-    try {
-      final otm = _stepOtmLevel > 0 ? _stepOtmLevel : 3;
-      _liveStrikeInfo = await _api.getLiveStrikes(_symbol, otm: otm);
-      _updateLiveTradePnl();
-      notifyListeners();
-    } catch (_) {}
   }
 
   /// Auto-place trade when a live candle closes with BUY/SELL trade_action
@@ -277,7 +268,6 @@ class StrategyViewModel extends ChangeNotifier {
   void stopLive() {
     _ws.disconnect(shouldReconnect: false);
     _cancelSubs();
-    _liveStrikeTimer?.cancel();
     _liveActive = false;
     _statusMsg  = 'Live feed stopped';
     notifyListeners();

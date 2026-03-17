@@ -2222,6 +2222,12 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             "symbol": sym,
             "levels": lv.as_dict(),
             "prev_day": prev,
+            "ce_strike": opt_state["ce_strike"],
+            "pe_strike": opt_state["pe_strike"],
+            "ce_symbol": opt_state["ce_symbol"],
+            "pe_symbol": opt_state["pe_symbol"],
+            "ce_token": opt_state["ce_token"],
+            "pe_token": opt_state["pe_token"],
         }))
 
         # Candle builder state + volume context

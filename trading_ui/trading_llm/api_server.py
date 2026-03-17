@@ -1296,64 +1296,43 @@ def _trade_action(candle: dict) -> str:
     if "STRONG BUY" in sig:
         return "BUY"
 
-    # 2. Non-weak Sell/Buy with score > 36 → direct action
-    if not is_weak and sig_dir == "SELL" and score > 36:
+    # 2. Non-weak Sell/Buy with score > 35 → direct action
+    if not is_weak and sig_dir == "SELL" and score > 35:
         return "SELL"
-    if not is_weak and sig_dir == "BUY" and score > 36:
+    if not is_weak and sig_dir == "BUY" and score > 35:
         return "BUY"
 
-    # --- Only WEAK or neutral signals reach here ---
+    # 3. WEAK BUY/SELL with score > 35 → follow direction
+    if is_weak and sig_dir == "SELL" and score > 35:
+        return "SELL"
+    if is_weak and sig_dir == "BUY" and score > 35:
+        return "BUY"
 
-    # 3. Rej Fail: weak disagree < 50 follows level; weak agree follows level
-    if "Rej Fail" in ls and score > 36:
+    # --- Only signals with score <= 35 reach here ---
+
+    # 4. Level signals with score > 30
+    if "Rej Fail" in ls and score > 30:
         if "SELL" in ls:
-            if is_weak and sig_dir == "BUY" and score < 50:
-                return "SELL"
-            return "SELL" if (is_weak and sig_dir == "SELL") else "BUY"
+            return "SELL"
         if "BUY" in ls:
-            if is_weak and sig_dir == "SELL" and score < 50:
-                return "BUY"
-            return "BUY" if (is_weak and sig_dir == "BUY") else "SELL"
+            return "BUY"
 
-    # 4. Weak agreement at Rej level → follow direction
-    if "Sell Rej" in ls and is_weak and sig_dir == "SELL" and score > 36:
+    if "Sell Rej" in ls and score > 30:
         return "SELL"
-    if "Buy Rej" in ls and is_weak and sig_dir == "BUY" and score > 36:
+    if "Buy Rej" in ls and score > 30:
         return "BUY"
 
-    # 5. Sell/Buy Rej remaining weak cases (disagrees or neutral)
-    if "Sell Rej" in ls and score > 36:
-        return "SELL"
-    if "Buy Rej" in ls and score > 36:
-        return "BUY"
-
-    # 6. False BO / False BD + score > 30
+    # 5. False BO / False BD + score > 30
     if "False BO" in ls and score > 30:
         return "SELL"
     if "False BD" in ls and score > 30:
         return "BUY"
 
-    # 7. Breakdown / Breakout + score > 36
-    if "Breakdown" in ls and "False" not in ls and score > 36:
+    # 6. Breakdown / Breakout + score > 35
+    if "Breakdown" in ls and "False" not in ls and score > 35:
         return "SELL"
-    if "Breakout" in ls and "False" not in ls and score > 36:
+    if "Breakout" in ls and "False" not in ls and score > 35:
         return "BUY"
-
-    # 8. Weak Buy/Sell > 50 → follow direction
-    if is_weak and sig_dir == "SELL" and score > 50:
-        return "SELL"
-    if is_weak and sig_dir == "BUY" and score > 50:
-        return "BUY"
-
-    # 9. Weak Buy/Sell < 30 → opposite (too weak, reversal)
-    if is_weak and sig_dir == "BUY" and score < 30:
-        return "SELL"
-    if is_weak and sig_dir == "SELL" and score < 30:
-        return "BUY"
-
-    # 10. Weak signals below 35 → HOLD
-    if score < 35 and is_weak:
-        return "HOLD"
 
     return ""
 

@@ -34,6 +34,8 @@ class StrategyViewModel extends ChangeNotifier {
   int    _stepOtmLevel  = 3;
   double _stepTotalPnl  = 0;
   double _stepMargin    = 0;
+  double _liveTpPct     = 20;
+  double _liveSlPct     = 20;
 
   StreamSubscription?  _candleSub;
   StreamSubscription?  _ltpSub;
@@ -126,7 +128,9 @@ class StrategyViewModel extends ChangeNotifier {
   double get livePeLtp => (_liveStrikeInfo['pe_ltp'] as num?)?.toDouble() ?? 0;
   String get liveExpiry => _liveStrikeInfo['expiry']?.toString() ?? '';
 
-  void startLive() {
+  void startLive({double tpPct = 20, double slPct = 20}) {
+    _liveTpPct = tpPct;
+    _liveSlPct = slPct;
     _cancelSubs();
     _ws.connect(_symbol, exchange: _exchange, interval: _interval);
     _liveActive = true;
@@ -208,8 +212,8 @@ class StrategyViewModel extends ChangeNotifier {
       'entry_price': entryPrice,
       'current_price': entryPrice,
       'exit_price': null,
-      'tp_price': (entryPrice * (1 - 20.0 / 100) * 100).round() / 100.0,
-      'sl_price': (entryPrice * (1 + 20.0 / 100) * 100).round() / 100.0,
+      'tp_price': (entryPrice * (1 - _liveTpPct / 100) * 100).round() / 100.0,
+      'sl_price': (entryPrice * (1 + _liveSlPct / 100) * 100).round() / 100.0,
       'qty': 1,
       'lots': 1,
       'pnl': 0.0,

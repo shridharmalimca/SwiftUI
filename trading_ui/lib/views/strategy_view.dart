@@ -174,7 +174,7 @@ class _StrategyViewState extends State<StrategyView> {
               _actionBtn('Stop Live', Icons.stop, Colors.red.shade700, vm.stopLive)
             else
               _actionBtn('Go Live', Icons.stream, const Color(0xFF00C897),
-                  () { vm.setSymbol(_symbolCtrl.text.trim()); vm.clearDate(); vm.startLive(); }),
+                  () { vm.setSymbol(_symbolCtrl.text.trim()); vm.clearDate(); vm.startLive(tpPct: tvm.tpPct, slPct: tvm.slPct); }),
           ],
         ),
       );

@@ -407,7 +407,7 @@ class StrategyViewModel extends ChangeNotifier {
       if (hi >= sl) {
         t['exit_price'] = sl;
         t['current_price'] = sl;
-        t['pnl'] = ((entry - sl) * 100).round() / 100.0;
+        t['pnl'] = ((entry - sl) / entry * 100 * 100).round() / 100.0;
         t['pnl_total'] = ((entry - sl) * (t['qty'] as int) * 100).round() / 100.0;
         t['status'] = 'CLOSED';
         t['exit_time'] = sc['time'];
@@ -418,7 +418,7 @@ class StrategyViewModel extends ChangeNotifier {
       if (lo <= tp) {
         t['exit_price'] = tp;
         t['current_price'] = tp;
-        t['pnl'] = ((entry - tp) * 100).round() / 100.0;
+        t['pnl'] = ((entry - tp) / entry * 100 * 100).round() / 100.0;
         t['pnl_total'] = ((entry - tp) * (t['qty'] as int) * 100).round() / 100.0;
         t['status'] = 'CLOSED';
         t['exit_time'] = sc['time'];
@@ -426,7 +426,7 @@ class StrategyViewModel extends ChangeNotifier {
         continue;
       }
       t['current_price'] = curPrice;
-      t['pnl'] = ((entry - curPrice) * 100).round() / 100.0;
+      t['pnl'] = curPrice > 0 ? (((entry - curPrice) / entry * 100 * 100).round() / 100.0) : 0.0;
       t['pnl_total'] = ((entry - curPrice) * (t['qty'] as int) * 100).round() / 100.0;
     }
 
@@ -520,7 +520,7 @@ class StrategyViewModel extends ChangeNotifier {
     final curPrice = (t['current_price'] as num).toDouble();
     final entry = (t['entry_price'] as num).toDouble();
     t['exit_price'] = curPrice;
-    t['pnl'] = ((entry - curPrice) * 100).round() / 100.0;
+    t['pnl'] = curPrice > 0 ? (((entry - curPrice) / entry * 100 * 100).round() / 100.0) : 0.0;
     t['pnl_total'] = ((entry - curPrice) * (t['qty'] as int) * 100).round() / 100.0;
     t['status'] = 'CLOSED';
     t['exit_reason'] = 'MANUAL';

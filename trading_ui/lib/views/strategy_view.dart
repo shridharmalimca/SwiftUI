@@ -1170,7 +1170,7 @@ class _StrategyViewState extends State<StrategyView> {
                       DataCell(Text('₹${tpPrice.toStringAsFixed(1)}', style: const TextStyle(color: Color(0xFF00C897), fontSize: 11))),
                       DataCell(Text('₹${slPrice.toStringAsFixed(1)}', style: const TextStyle(color: Colors.redAccent, fontSize: 11))),
                       DataCell(Text(margin > 0 ? '₹${margin.toStringAsFixed(0)}' : '—', style: const TextStyle(color: Colors.amber, fontSize: 11))),
-                      DataCell(Text('${pnl >= 0 ? "+" : ""}${pnl.toStringAsFixed(1)}', style: TextStyle(color: pnlColor, fontSize: 11, fontWeight: FontWeight.w600))),
+                      DataCell(Text('${pnl >= 0 ? "+" : ""}${pnl.toStringAsFixed(1)}%', style: TextStyle(color: pnlColor, fontSize: 11, fontWeight: FontWeight.w600))),
                       DataCell(Text('${pnlTotal >= 0 ? "+" : ""}₹${pnlTotal.toStringAsFixed(0)}', style: TextStyle(color: pnlColor, fontSize: 11, fontWeight: FontWeight.bold))),
                       DataCell(isOpen
                         ? InkWell(

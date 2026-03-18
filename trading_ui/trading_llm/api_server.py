@@ -1605,26 +1605,33 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             cur_bullish = cl > opn
             cur_bearish = cl < opn
 
-            # Breakout / Breakdown: price moved to a different band
-            # Low volume breakout/breakdown = false signal → reverse it
-            vol = c.get("vol_signal", "—")
-            low_vol = vol == "—" or "LOW" in vol
+            # Breakout / Breakdown: price moved to a higher/lower band
             if cur_above and prev_above and cur_below and prev_below:
                 if cur_below[1] > prev_below[1] and cur_above[1] > prev_above[1]:
-                    if low_vol:
-                        c["level_signal"] = "🔴 False BO %s(SELL)" % prev_above[0]
-                    else:
-                        c["level_signal"] = "🟢 Breakout %s" % prev_above[0]
+                    c["level_signal"] = "🟢 Breakout %s" % prev_above[0]
                     continue
                 elif cur_below[1] < prev_below[1] and cur_above[1] < prev_above[1]:
-                    if low_vol:
-                        c["level_signal"] = "🟢 False BD %s(BUY)" % prev_below[0]
-                    else:
-                        c["level_signal"] = "🔴 Breakdown %s" % prev_below[0]
+                    c["level_signal"] = "🔴 Breakdown %s" % prev_below[0]
+                    continue
+
+            # False BO/BD: previous candle broke out/down, this candle reversed back
+            prev_sig = prev.get("level_signal", "")
+            if prev_sig and "Breakout" in prev_sig:
+                # Previous broke above a level; if current closes back below it → False BO
+                bo_level_name = prev_sig.split()[-1] if prev_sig.split() else ""
+                bo_level_val = dict(sorted_lvls).get(bo_level_name, 0)
+                if bo_level_val > 0 and cl < bo_level_val:
+                    c["level_signal"] = "🔴 False BO %s(SELL)" % bo_level_name
+                    continue
+            if prev_sig and "Breakdown" in prev_sig and "False" not in prev_sig:
+                # Previous broke below a level; if current closes back above it → False BD
+                bd_level_name = prev_sig.split()[-1] if prev_sig.split() else ""
+                bd_level_val = dict(sorted_lvls).get(bd_level_name, 0)
+                if bd_level_val > 0 and cl > bd_level_val:
+                    c["level_signal"] = "🟢 False BD %s(BUY)" % bd_level_name
                     continue
 
             # Rejection follow-through: check if price closed above/below the rejected level
-            prev_sig = prev.get("level_signal", "")
             if prev_sig and ("Buy Rej" in prev_sig or "Sell Rej" in prev_sig):
                 # Extract level name from signal (e.g., "🟢 Buy Rej S3" → "S3")
                 rej_level_name = prev_sig.split()[-1] if prev_sig.split() else ""
@@ -2406,19 +2413,24 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                 ws_was_falling = ws_prev_cl < ws_prev_c.get("open", ws_prev_cl)
                 ws_cur_bull = cl_ws > enriched.get("open", cl_ws)
                 ws_cur_bear = cl_ws < enriched.get("open", cl_ws)
-                ws_vol = enriched.get("vol_signal", "—")
-                ws_low_vol = ws_vol == "—" or "LOW" in ws_vol
                 if ws_cur_above and ws_prev_above and ws_cur_below and ws_prev_below:
                     if ws_cur_below[1] > ws_prev_below[1] and ws_cur_above[1] > ws_prev_above[1]:
-                        if ws_low_vol:
-                            enriched["level_signal"] = "🔴 False BO %s(SELL)" % ws_prev_above[0]
-                        else:
-                            enriched["level_signal"] = "🟢 Breakout %s" % ws_prev_above[0]
+                        enriched["level_signal"] = "🟢 Breakout %s" % ws_prev_above[0]
                     elif ws_cur_below[1] < ws_prev_below[1] and ws_cur_above[1] < ws_prev_above[1]:
-                        if ws_low_vol:
-                            enriched["level_signal"] = "🟢 False BD %s(BUY)" % ws_prev_below[0]
-                        else:
-                            enriched["level_signal"] = "🔴 Breakdown %s" % ws_prev_below[0]
+                        enriched["level_signal"] = "🔴 Breakdown %s" % ws_prev_below[0]
+                # False BO/BD: previous candle broke out/down, this candle reversed back
+                if not enriched["level_signal"]:
+                    ws_prev_sig = ws_prev_c.get("level_signal", "")
+                    if ws_prev_sig and "Breakout" in ws_prev_sig:
+                        bo_lvl_name = ws_prev_sig.split()[-1] if ws_prev_sig.split() else ""
+                        bo_lvl_val = dict(ws_lvls).get(bo_lvl_name, 0)
+                        if bo_lvl_val > 0 and cl_ws < bo_lvl_val:
+                            enriched["level_signal"] = "🔴 False BO %s(SELL)" % bo_lvl_name
+                    elif ws_prev_sig and "Breakdown" in ws_prev_sig and "False" not in ws_prev_sig:
+                        bd_lvl_name = ws_prev_sig.split()[-1] if ws_prev_sig.split() else ""
+                        bd_lvl_val = dict(ws_lvls).get(bd_lvl_name, 0)
+                        if bd_lvl_val > 0 and cl_ws > bd_lvl_val:
+                            enriched["level_signal"] = "🟢 False BD %s(BUY)" % bd_lvl_name
                 if not enriched["level_signal"]:
                     ws_prev_sig = ws_prev_c.get("level_signal", "")
                     if ws_prev_sig and ("Buy Rej" in ws_prev_sig or "Sell Rej" in ws_prev_sig):

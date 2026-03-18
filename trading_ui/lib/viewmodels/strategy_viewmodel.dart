@@ -148,8 +148,8 @@ class StrategyViewModel extends ChangeNotifier {
         'pe_symbol': lv.peSymbol,
         'ce_token': lv.ceToken,
         'pe_token': lv.peToken,
-        'ce_ltp': 0.0,
-        'pe_ltp': 0.0,
+        'ce_ltp': lv.ceLtp,
+        'pe_ltp': lv.peLtp,
       };
       _statusMsg = 'Connected: ${lv.symbol}';
       notifyListeners();

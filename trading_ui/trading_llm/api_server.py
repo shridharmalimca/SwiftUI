@@ -2231,6 +2231,22 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
         except Exception as e:
             print(f"[WS] Could not resolve option tokens: {e}")
 
+        # Fetch initial option LTPs so first candle trade can use them
+        try:
+            ltp_tokens = []
+            if opt_state["ce_symbol"]:
+                ltp_tokens.append(f"NFO:{opt_state['ce_symbol']}")
+            if opt_state["pe_symbol"]:
+                ltp_tokens.append(f"NFO:{opt_state['pe_symbol']}")
+            if ltp_tokens:
+                ltp_quotes = kite.ltp(ltp_tokens)
+                if opt_state["ce_symbol"]:
+                    opt_state["ce_ltp"] = ltp_quotes.get(f"NFO:{opt_state['ce_symbol']}", {}).get("last_price", 0)
+                if opt_state["pe_symbol"]:
+                    opt_state["pe_ltp"] = ltp_quotes.get(f"NFO:{opt_state['pe_symbol']}", {}).get("last_price", 0)
+        except Exception as e:
+            print(f"[WS] Could not fetch initial option LTPs: {e}")
+
         await websocket.send_text(json.dumps({
             "type": "init",
             "symbol": sym,
@@ -2242,6 +2258,8 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             "pe_symbol": opt_state["pe_symbol"],
             "ce_token": opt_state["ce_token"],
             "pe_token": opt_state["pe_token"],
+            "ce_ltp": opt_state["ce_ltp"],
+            "pe_ltp": opt_state["pe_ltp"],
         }))
 
         # Candle builder state + volume context

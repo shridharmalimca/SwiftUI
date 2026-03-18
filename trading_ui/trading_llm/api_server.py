@@ -2196,6 +2196,41 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
         prev = get_prev_day_ohlc(kite, tok)
         lv   = camarilla.calculate(prev["high"], prev["low"], prev["close"])
 
+        # ── Resolve CE/PE option tokens for real-time option price streaming ──
+        opt_state = {"ce_token": 0, "pe_token": 0, "ce_ltp": 0.0, "pe_ltp": 0.0,
+                     "ce_symbol": "", "pe_symbol": "", "ce_strike": 0, "pe_strike": 0}
+        try:
+            instruments = _get_nfo_instruments()
+            base_sym = symbol.upper()
+            gaps = {"BANKNIFTY": 100, "NIFTY": 50, "FINNIFTY": 50, "MIDCPNIFTY": 25}
+            gap = gaps.get(base_sym, 50)
+            spot = kite.ltp([f"NFO:{sym}"])[f"NFO:{sym}"]["last_price"]
+            atm = round(spot / gap) * gap
+            default_otm = 3
+            ce_strike = int(atm + gap * default_otm)
+            pe_strike = int(atm - gap * default_otm)
+            today = datetime.date.today()
+            expiries = sorted(set(
+                inst["expiry"] for inst in instruments
+                if inst["name"].upper() == base_sym
+                and inst["instrument_type"] in ("CE", "PE")
+                and inst["expiry"] >= today
+            ))
+            exp_date = expiries[0] if expiries else None
+            if exp_date:
+                for inst in instruments:
+                    if inst["name"].upper() == base_sym and inst["expiry"] == exp_date:
+                        if inst["strike"] == ce_strike and inst["instrument_type"] == "CE":
+                            opt_state["ce_token"] = inst["instrument_token"]
+                            opt_state["ce_symbol"] = inst["tradingsymbol"]
+                            opt_state["ce_strike"] = ce_strike
+                        if inst["strike"] == pe_strike and inst["instrument_type"] == "PE":
+                            opt_state["pe_token"] = inst["instrument_token"]
+                            opt_state["pe_symbol"] = inst["tradingsymbol"]
+                            opt_state["pe_strike"] = pe_strike
+        except Exception as e:
+            print(f"[WS] Could not resolve option tokens: {e}")
+
         await websocket.send_text(json.dumps({
             "type": "init",
             "symbol": sym,
@@ -2404,41 +2439,6 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
         access_token = _state["access_token"]
         kws = KiteTicker(_state["api_key"], access_token)
         loop = asyncio.get_event_loop()
-
-        # ── Resolve CE/PE option tokens for real-time option price streaming ──
-        opt_state = {"ce_token": 0, "pe_token": 0, "ce_ltp": 0.0, "pe_ltp": 0.0,
-                     "ce_symbol": "", "pe_symbol": "", "ce_strike": 0, "pe_strike": 0}
-        try:
-            instruments = _get_nfo_instruments()
-            base_sym = symbol.upper()
-            gaps = {"BANKNIFTY": 100, "NIFTY": 50, "FINNIFTY": 50, "MIDCPNIFTY": 25}
-            gap = gaps.get(base_sym, 50)
-            spot = kite.ltp([f"NFO:{sym}"])[f"NFO:{sym}"]["last_price"]
-            atm = round(spot / gap) * gap
-            default_otm = 3
-            ce_strike = int(atm + gap * default_otm)
-            pe_strike = int(atm - gap * default_otm)
-            today = datetime.date.today()
-            expiries = sorted(set(
-                inst["expiry"] for inst in instruments
-                if inst["name"].upper() == base_sym
-                and inst["instrument_type"] in ("CE", "PE")
-                and inst["expiry"] >= today
-            ))
-            exp_date = expiries[0] if expiries else None
-            if exp_date:
-                for inst in instruments:
-                    if inst["name"].upper() == base_sym and inst["expiry"] == exp_date:
-                        if inst["strike"] == ce_strike and inst["instrument_type"] == "CE":
-                            opt_state["ce_token"] = inst["instrument_token"]
-                            opt_state["ce_symbol"] = inst["tradingsymbol"]
-                            opt_state["ce_strike"] = ce_strike
-                        if inst["strike"] == pe_strike and inst["instrument_type"] == "PE":
-                            opt_state["pe_token"] = inst["instrument_token"]
-                            opt_state["pe_symbol"] = inst["tradingsymbol"]
-                            opt_state["pe_strike"] = pe_strike
-        except Exception as e:
-            print(f"[WS] Could not resolve option tokens: {e}")
 
         def _on_ticks(ws, ticks):
             for tick in ticks:

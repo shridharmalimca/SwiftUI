@@ -23,6 +23,20 @@ class StrategyViewModel extends ChangeNotifier {
   bool                 _loading      = false;
   bool                 _liveActive   = false;
 
+  // Stepper state
+  bool   _stepperActive = false;
+  int    _stepIndex     = -1;
+  List<Map<String, dynamic>> _stepCandles = [];  // raw candles with options map
+  List<Map<String, dynamic>> _stepTrades  = [];  // simulated trades
+  int    _stepLotSize   = 1;
+  Map<String, dynamic> _strikesInfo = {};  // "CE_25200" -> {tradingsymbol, lot_size}
+  String _stepExpiry    = '';
+  int    _stepOtmLevel  = 3;
+  double _stepTotalPnl  = 0;
+  double _stepMargin    = 0;
+  double _liveTpPct     = 20;
+  double _liveSlPct     = 20;
+
   StreamSubscription?  _candleSub;
   StreamSubscription?  _ltpSub;
   StreamSubscription?  _levelsSub;
@@ -40,6 +54,22 @@ class StrategyViewModel extends ChangeNotifier {
   String            get statusMsg    => _statusMsg;
   bool              get loading      => _loading;
   bool              get liveActive   => _liveActive;
+
+  // Stepper getters
+  bool   get stepperActive => _stepperActive;
+  int    get stepIndex     => _stepIndex;
+  int    get stepTotal     => _stepCandles.length;
+  List<Map<String, dynamic>> get stepTrades => _stepTrades;
+  double get stepTotalPnl  => _stepTotalPnl;
+  String get stepExpiry    => _stepExpiry;
+  double get stepMargin    => _stepMargin;
+  int    get stepOtmLevel  => _stepOtmLevel;
+
+  /// Current step's dynamic CE/PE strikes (from candle data)
+  int get stepStrikeCe => _stepperActive && _stepIndex >= 0 && _stepIndex < _stepCandles.length
+      ? ((_stepCandles[_stepIndex]['ce_strike'] as num?)?.toInt() ?? 0) : 0;
+  int get stepStrikePe => _stepperActive && _stepIndex >= 0 && _stepIndex < _stepCandles.length
+      ? ((_stepCandles[_stepIndex]['pe_strike'] as num?)?.toInt() ?? 0) : 0;
 
   StrategyViewModel(this._api, this._ws);
 
@@ -86,27 +116,66 @@ class StrategyViewModel extends ChangeNotifier {
 
   // ── Live WebSocket ────────────────────────────────────────────────────────
 
-  void startLive() {
+  CandleModel? _liveCurrentCandle;  // forming candle
+  CandleModel? get liveCurrentCandle => _liveCurrentCandle;
+
+  // Live option strike tracking
+  Map<String, dynamic> _liveStrikeInfo = {};
+
+  int get liveCeStrike => (_liveStrikeInfo['ce_strike'] as num?)?.toInt() ?? 0;
+  int get livePeStrike => (_liveStrikeInfo['pe_strike'] as num?)?.toInt() ?? 0;
+  double get liveCeLtp => (_liveStrikeInfo['ce_ltp'] as num?)?.toDouble() ?? 0;
+  double get livePeLtp => (_liveStrikeInfo['pe_ltp'] as num?)?.toDouble() ?? 0;
+  String get liveExpiry => _liveStrikeInfo['expiry']?.toString() ?? '';
+
+  void startLive({double tpPct = 20, double slPct = 20}) {
+    _liveTpPct = tpPct;
+    _liveSlPct = slPct;
     _cancelSubs();
     _ws.connect(_symbol, exchange: _exchange, interval: _interval);
     _liveActive = true;
+    _liveCurrentCandle = null;
     _statusMsg  = 'Live feed active — waiting for candles...';
     notifyListeners();
 
     _levelsSub = _ws.levelsStream.listen((lv) {
       _levels = lv;
+      // Populate strike info from WS init event (no HTTP calls needed)
+      _liveStrikeInfo = {
+        'ce_strike': lv.ceStrike,
+        'pe_strike': lv.peStrike,
+        'ce_symbol': lv.ceSymbol,
+        'pe_symbol': lv.peSymbol,
+        'ce_token': lv.ceToken,
+        'pe_token': lv.peToken,
+        'ce_ltp': lv.ceLtp,
+        'pe_ltp': lv.peLtp,
+      };
       _statusMsg = 'Connected: ${lv.symbol}';
       notifyListeners();
     });
 
     _candleSub = _ws.candleStream.listen((candle) {
       _candles.add(candle);
+      _liveCurrentCandle = null;
+      // Place trade using real-time WS option prices (no HTTP call needed)
+      _onLiveCandleClose(candle);
       notifyListeners();
     });
 
     _ltpSub = _ws.ltpStream.listen((data) {
-      _ltp     = (data['ltp'] ?? 0).toDouble();
+      _ltp     = (data['ltp'] as num?)?.toDouble() ?? 0;
       _ltpZone = data['zone'] ?? '';
+      final cc = data['current_candle'];
+      if (cc != null && cc is Map) {
+        _liveCurrentCandle = CandleModel.fromJson(Map<String, dynamic>.from(cc));
+      }
+      // Real-time option LTPs from WS (streamed on every tick)
+      final wsCeLtp = (data['ce_ltp'] as num?)?.toDouble() ?? 0;
+      final wsPeLtp = (data['pe_ltp'] as num?)?.toDouble() ?? 0;
+      if (wsCeLtp > 0) _liveStrikeInfo['ce_ltp'] = wsCeLtp;
+      if (wsPeLtp > 0) _liveStrikeInfo['pe_ltp'] = wsPeLtp;
+      _updateLiveTradePnl();
       notifyListeners();
     });
 
@@ -115,6 +184,89 @@ class StrategyViewModel extends ChangeNotifier {
       _liveActive = false;
       notifyListeners();
     });
+  }
+
+  /// Auto-place trade when a live candle closes with BUY/SELL trade_action
+  void _onLiveCandleClose(CandleModel candle) {
+    final action = candle.tradeAction;
+    if (action != 'BUY' && action != 'SELL') return;
+
+    final wantType = action == 'SELL' ? 'CE' : 'PE';
+    final hasSameOpen = _stepTrades.any(
+      (t) => t['option_type'] == wantType &&
+             (t['status'] == 'OPEN' || t['exit_time'] == candle.time));
+    if (hasSameOpen) return;
+
+    // Use real option price from live strikes API
+    final strike = wantType == 'CE' ? liveCeStrike : livePeStrike;
+    final entryPrice = wantType == 'CE' ? liveCeLtp : livePeLtp;
+    if (entryPrice <= 0 || strike <= 0) return;
+
+    _stepTrades.add({
+      'option_type': wantType,
+      'symbol': wantType == 'CE'
+          ? (_liveStrikeInfo['ce_symbol'] ?? '${_symbol}_${strike}CE')
+          : (_liveStrikeInfo['pe_symbol'] ?? '${_symbol}_${strike}PE'),
+      'strike': strike,
+      'expiry': liveExpiry,
+      'entry_price': entryPrice,
+      'current_price': entryPrice,
+      'exit_price': null,
+      'tp_price': (entryPrice * (1 - _liveTpPct / 100) * 100).round() / 100.0,
+      'sl_price': (entryPrice * (1 + _liveSlPct / 100) * 100).round() / 100.0,
+      'qty': 1,
+      'lots': 1,
+      'pnl': 0.0,
+      'pnl_total': 0.0,
+      'max_profit_pct': 0.0,
+      'sl_trailing': false,
+      'status': 'OPEN',
+      'entry_time': candle.time,
+      'exit_time': null,
+      'exit_reason': null,
+      'action': 'SELL $strike $wantType',
+      'margin': 0.0,
+    });
+    _statusMsg = 'Live trade: SELL $strike $wantType @ ₹${entryPrice.toStringAsFixed(1)}';
+  }
+
+  /// Update P&L for open live trades using real option prices
+  void _updateLiveTradePnl() {
+    for (final t in _stepTrades) {
+      if (t['status'] != 'OPEN') continue;
+      final entry = (t['entry_price'] as num?)?.toDouble() ?? 0;
+      if (entry <= 0) continue;
+      final optType = t['option_type'];
+      final currentOptPrice = optType == 'CE' ? liveCeLtp : livePeLtp;
+      if (currentOptPrice <= 0) continue;
+      t['current_price'] = currentOptPrice;
+      final pnlPct = ((entry - currentOptPrice) / entry) * 100;
+      t['pnl'] = pnlPct;
+      final maxProfit = (t['max_profit_pct'] as num?)?.toDouble() ?? 0;
+      if (pnlPct > maxProfit) t['max_profit_pct'] = pnlPct;
+      if (pnlPct >= 8.0) {
+        final steps = ((pnlPct - 8.0) / 2.0).floor();
+        var trailPct = 3.0 + steps * 2.0;
+        if (trailPct > 7.0) trailPct = 7.0;
+        final trailSl = entry * (1 + trailPct / 100);
+        final currentSl = (t['sl_price'] as num?)?.toDouble() ?? double.infinity;
+        if (trailSl < currentSl) {
+          t['sl_price'] = trailSl;
+          t['sl_trailing'] = true;
+        }
+      }
+      final tpPrice = (t['tp_price'] as num?)?.toDouble() ?? 0;
+      final slPrice = (t['sl_price'] as num?)?.toDouble() ?? double.infinity;
+      if (tpPrice > 0 && currentOptPrice <= tpPrice) {
+        t['status'] = 'CLOSED';
+        t['exit_price'] = currentOptPrice;
+        t['exit_reason'] = 'TP HIT';
+      } else if (currentOptPrice >= slPrice) {
+        t['status'] = 'CLOSED';
+        t['exit_price'] = currentOptPrice;
+        t['exit_reason'] = t['sl_trailing'] == true ? 'TRAIL SL' : 'SL HIT';
+      }
+    }
   }
 
   void stopLive() {
@@ -146,6 +298,250 @@ class StrategyViewModel extends ChangeNotifier {
     _levelsSub?.cancel();
     _errorSub?.cancel();
     _candleSub = _ltpSub = _levelsSub = _errorSub = null;
+  }
+
+  // ── Step-through Trading ─────────────────────────────────────────────────
+
+  Future<void> startStepper({
+    required String expiry,
+    required int strikeCe,
+    required int strikePe,
+    int lots = 1,
+    double tpPct = 20,
+    double slPct = 20,
+    int otmLevel = 3,
+  }) async {
+    _loading = true;
+    _statusMsg = 'Loading option prices...';
+    notifyListeners();
+    try {
+      final dateStr = _selectedDate != null
+          ? '${_selectedDate!.year}-${_selectedDate!.month.toString().padLeft(2, '0')}-${_selectedDate!.day.toString().padLeft(2, '0')}'
+          : null;
+      final data = await _api.getStepTrades(
+        symbol: _symbol,
+        expiry: expiry,
+        strikeCe: strikeCe,
+        strikePe: strikePe,
+        exchange: _exchange,
+        interval: _interval,
+        date: dateStr,
+        lots: lots,
+        tpPct: tpPct,
+        slPct: slPct,
+        otmLevel: otmLevel,
+      );
+      _stepCandles = List<Map<String, dynamic>>.from(data['candles'] ?? []);
+      _stepLotSize = (data['lot_size'] ?? 1) as int;
+      _strikesInfo = Map<String, dynamic>.from(data['strikes_info'] ?? {});
+      _stepExpiry = data['expiry'] ?? '';
+      _stepOtmLevel = otmLevel;
+      _stepTrades = [];
+      _stepTotalPnl = 0;
+      _stepMargin = 0;
+      _stepIndex = -1;
+      _stepperActive = true;
+      _statusMsg = 'Stepper ready — ${_stepCandles.length} candles. Press Next to begin.';
+    } catch (e) {
+      _statusMsg = 'Error loading step data: $e';
+    }
+    _loading = false;
+    notifyListeners();
+  }
+
+  void stepNext({required double tpPct, required double slPct, required int lots}) {
+    if (!_stepperActive || _stepIndex >= _stepCandles.length - 1) return;
+    _stepIndex++;
+
+    final sc = _stepCandles[_stepIndex];
+    final opts = (sc['options'] as Map?) ?? {};
+
+    // Helper: get option prices for a specific strike key from options map
+    Map<String, dynamic> _optPrices(String key) {
+      final m = opts[key];
+      if (m is Map) return Map<String, dynamic>.from(m);
+      return {};
+    }
+
+    // ── Update P&L on open trades ──
+    for (final t in _stepTrades) {
+      if (t['status'] != 'OPEN') continue;
+      final tradeKey = '${t['option_type']}_${t['strike']}';
+      final op = _optPrices(tradeKey);
+      final isProxy = (t['symbol'] as String).contains('proxy');
+
+      double curPrice, hi, lo;
+      if (op.isNotEmpty && !isProxy) {
+        curPrice = (op['close'] as num?)?.toDouble() ?? 0.0;
+        hi = (op['high'] as num?)?.toDouble() ?? 0.0;
+        lo = (op['low'] as num?)?.toDouble() ?? 0.0;
+      } else {
+        curPrice = (sc['close'] as num?)?.toDouble() ?? 0.0;
+        hi = (sc['high'] as num?)?.toDouble() ?? 0.0;
+        lo = (sc['low'] as num?)?.toDouble() ?? 0.0;
+      }
+      final entry = (t['entry_price'] as num).toDouble();
+      final tp = (t['tp_price'] as num).toDouble();
+      var sl = (t['sl_price'] as num).toDouble();
+
+      // ── Trailing SL: once profit >= 8%, lock 3% and trail +2% per 2% ──
+      if (curPrice > 0 && entry > 0) {
+        final profitPct = (entry - curPrice) / entry * 100;
+        final prevMax = (t['max_profit_pct'] as num?)?.toDouble() ?? 0.0;
+        final maxProfit = profitPct > prevMax ? profitPct : prevMax;
+        t['max_profit_pct'] = maxProfit;
+        if (maxProfit >= 8) {
+          final steps = ((maxProfit - 8) / 2).floor();
+          var trailPct = 3.0 + (steps < 0 ? 0 : steps) * 2.0;
+          if (trailPct > 7.0) trailPct = 7.0;
+          final trailSl = (entry * (1 - trailPct / 100) * 100).round() / 100.0;
+          if (trailSl < sl) {
+            t['sl_price'] = trailSl;
+            t['sl_trailing'] = true;
+            sl = trailSl;
+          }
+        }
+      }
+
+      // SL hit (option price went above SL for sell)
+      if (hi >= sl) {
+        t['exit_price'] = sl;
+        t['current_price'] = sl;
+        t['pnl'] = ((entry - sl) / entry * 100 * 100).round() / 100.0;
+        t['pnl_total'] = ((entry - sl) * (t['qty'] as int) * 100).round() / 100.0;
+        t['status'] = 'CLOSED';
+        t['exit_time'] = sc['time'];
+        t['exit_reason'] = (t['sl_trailing'] == true) ? 'TRAIL SL' : 'SL';
+        continue;
+      }
+      // TP hit (option price went below TP for sell)
+      if (lo <= tp) {
+        t['exit_price'] = tp;
+        t['current_price'] = tp;
+        t['pnl'] = ((entry - tp) / entry * 100 * 100).round() / 100.0;
+        t['pnl_total'] = ((entry - tp) * (t['qty'] as int) * 100).round() / 100.0;
+        t['status'] = 'CLOSED';
+        t['exit_time'] = sc['time'];
+        t['exit_reason'] = 'TP';
+        continue;
+      }
+      t['current_price'] = curPrice;
+      t['pnl'] = curPrice > 0 ? (((entry - curPrice) / entry * 100 * 100).round() / 100.0) : 0.0;
+      t['pnl_total'] = ((entry - curPrice) * (t['qty'] as int) * 100).round() / 100.0;
+    }
+
+    // ── Check trade action — dynamic OTM strike from this candle ──
+    if (_stepIndex < _candles.length) {
+      final candle = _candles[_stepIndex];
+      final action = candle.tradeAction;
+      final wantType = action == 'SELL' ? 'CE' : (action == 'BUY' ? 'PE' : null);
+
+      // Don't open if same type already open or was closed this step
+      final hasSameOpen = wantType != null && _stepTrades.any(
+        (t) => t['option_type'] == wantType &&
+               (t['status'] == 'OPEN' || t['exit_time'] == sc['time']));
+
+      if (wantType != null && !hasSameOpen) {
+        // Dynamic strike from this candle
+        final dynStrike = wantType == 'CE'
+            ? (sc['ce_strike'] as num?)?.toInt() ?? 0
+            : (sc['pe_strike'] as num?)?.toInt() ?? 0;
+        final strikeKey = '${wantType}_$dynStrike';
+        final op = _optPrices(strikeKey);
+        final info = _strikesInfo[strikeKey] as Map?;
+        final sym = info?['tradingsymbol'] ?? '';
+
+        final optOpen = (op['open'] as num?)?.toDouble() ?? 0.0;
+        final entryPrice = optOpen > 0 ? optOpen : (sc['close'] as num?)?.toDouble() ?? 0.0;
+        final isAvail = optOpen > 0;
+
+        if (entryPrice > 0) {
+          final qty = lots * _stepLotSize;
+          _stepTrades.add({
+            'option_type': wantType,
+            'symbol': isAvail ? sym : '${_symbol}_${wantType}(proxy)',
+            'strike': dynStrike,
+            'expiry': _stepExpiry,
+            'entry_price': entryPrice,
+            'current_price': entryPrice,
+            'exit_price': null,
+            'tp_price': (entryPrice * (1 - tpPct / 100) * 100).round() / 100.0,
+            'sl_price': (entryPrice * (1 + slPct / 100) * 100).round() / 100.0,
+            'qty': qty,
+            'lots': lots,
+            'pnl': 0.0,
+            'pnl_total': 0.0,
+            'max_profit_pct': 0.0,
+            'sl_trailing': false,
+            'status': 'OPEN',
+            'entry_time': sc['time'],
+            'exit_time': null,
+            'exit_reason': null,
+            'action': 'SELL $dynStrike $wantType${isAvail ? '' : '*'}',
+            'margin': 0.0,
+          });
+          if (isAvail && sym.isNotEmpty) _fetchMargin(sym, qty, entryPrice);
+        }
+      }
+    }
+
+    // Compute total P&L
+    _stepTotalPnl = 0;
+    for (final t in _stepTrades) {
+      _stepTotalPnl += (t['pnl_total'] as num?)?.toDouble() ?? 0.0;
+    }
+
+    _statusMsg = 'Step ${_stepIndex + 1}/${_stepCandles.length}';
+    notifyListeners();
+  }
+
+  Future<void> _fetchMargin(String tradingsymbol, int qty, double price) async {
+    try {
+      final data = await _api.getOrderMargin(
+        tradingsymbol: tradingsymbol,
+        quantity: qty,
+        price: price,
+      );
+      _stepMargin = (data['total'] as num?)?.toDouble() ?? 0;
+      // Update margin on last trade
+      if (_stepTrades.isNotEmpty) {
+        _stepTrades.last['margin'] = _stepMargin;
+      }
+      notifyListeners();
+    } catch (_) {
+      // Margin fetch is best-effort
+    }
+  }
+
+  void closeTrade(int index) {
+    if (index < 0 || index >= _stepTrades.length) return;
+    final t = _stepTrades[index];
+    if (t['status'] != 'OPEN') return;
+    final curPrice = (t['current_price'] as num).toDouble();
+    final entry = (t['entry_price'] as num).toDouble();
+    t['exit_price'] = curPrice;
+    t['pnl'] = curPrice > 0 ? (((entry - curPrice) / entry * 100 * 100).round() / 100.0) : 0.0;
+    t['pnl_total'] = ((entry - curPrice) * (t['qty'] as int) * 100).round() / 100.0;
+    t['status'] = 'CLOSED';
+    t['exit_reason'] = 'MANUAL';
+    // Recompute total P&L
+    _stepTotalPnl = 0;
+    for (final tr in _stepTrades) {
+      _stepTotalPnl += (tr['pnl_total'] as num?)?.toDouble() ?? 0.0;
+    }
+    notifyListeners();
+  }
+
+  void resetStepper() {
+    _stepperActive = false;
+    _stepIndex = -1;
+    _stepCandles = [];
+    _stepTrades = [];
+    _strikesInfo = {};
+    _stepTotalPnl = 0;
+    _stepMargin = 0;
+    _statusMsg = 'Stepper reset';
+    notifyListeners();
   }
 
   @override

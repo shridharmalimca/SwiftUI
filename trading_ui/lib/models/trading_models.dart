@@ -10,9 +10,17 @@ class CandleModel {
   final String strategy;
   final String reason;
   final String trend;
+  final String volSignal;
+  final int buyPressure;
+  final int sellPressure;
+  final String flow;
+  final String levelTag;
+  final String levelSignal;
+  final int strongScore;
+  final String strongSignal;
+  final String tradeAction;
+  final String oiSignal;
   final int? signalId;
-  final int confidence;
-  final double vwap;
 
   const CandleModel({
     required this.time,
@@ -26,26 +34,42 @@ class CandleModel {
     this.strategy = '',
     this.reason = '',
     this.trend = '—',
+    this.volSignal = '—',
+    this.buyPressure = 50,
+    this.sellPressure = 50,
+    this.flow = '—',
+    this.levelTag = '',
+    this.levelSignal = '',
+    this.strongScore = 0,
+    this.strongSignal = '',
+    this.tradeAction = '',
+    this.oiSignal = '—',
     this.signalId,
-    this.confidence = 0,
-    this.vwap = 0,
   });
 
   factory CandleModel.fromJson(Map<String, dynamic> j) => CandleModel(
-        time:       j['time'] ?? '',
-        open:       (j['open'] ?? 0).toDouble(),
-        high:       (j['high'] ?? 0).toDouble(),
-        low:        (j['low'] ?? 0).toDouble(),
-        close:      (j['close'] ?? 0).toDouble(),
-        volume:     (j['volume'] ?? 0).toInt(),
-        zone:       j['zone'] ?? '',
-        signal:     j['signal'] ?? '',
-        strategy:   j['strategy'] ?? '',
-        reason:     j['reason'] ?? '',
-        trend:      j['trend'] ?? '—',
-        signalId:   j['signal_id'],
-        confidence: (j['confidence'] ?? 0).toInt(),
-        vwap:       (j['vwap'] ?? 0).toDouble(),
+        time:         j['time'] ?? '',
+        open:         (j['open'] ?? 0).toDouble(),
+        high:         (j['high'] ?? 0).toDouble(),
+        low:          (j['low'] ?? 0).toDouble(),
+        close:        (j['close'] ?? 0).toDouble(),
+        volume:       (j['volume'] ?? 0).toInt(),
+        zone:         j['zone'] ?? '',
+        signal:       j['signal'] ?? '',
+        strategy:     j['strategy'] ?? '',
+        reason:       j['reason'] ?? '',
+        trend:        j['trend'] ?? '—',
+        volSignal:    j['vol_signal'] ?? '—',
+        buyPressure:  (j['buy_pressure'] ?? 50).toInt(),
+        sellPressure: (j['sell_pressure'] ?? 50).toInt(),
+        flow:         j['flow'] ?? '—',
+        levelTag:     j['level_tag'] ?? '',
+        levelSignal:  j['level_signal'] ?? '',
+        strongScore:  (j['strong_score'] ?? 0).toInt(),
+        strongSignal: j['strong_signal'] ?? '',
+        tradeAction:  j['trade_action'] ?? '',
+        oiSignal:     j['oi_signal'] ?? '—',
+        signalId:     j['signal_id'],
       );
 }
 
@@ -54,12 +78,28 @@ class LevelsModel {
   final String expiry;
   final Map<String, double> levels;
   final Map<String, double> prevDay;
+  final int ceStrike;
+  final int peStrike;
+  final String ceSymbol;
+  final String peSymbol;
+  final int ceToken;
+  final int peToken;
+  final double ceLtp;
+  final double peLtp;
 
   const LevelsModel({
     required this.symbol,
     required this.expiry,
     required this.levels,
     required this.prevDay,
+    this.ceStrike = 0,
+    this.peStrike = 0,
+    this.ceSymbol = '',
+    this.peSymbol = '',
+    this.ceToken = 0,
+    this.peToken = 0,
+    this.ceLtp = 0,
+    this.peLtp = 0,
   });
 
   factory LevelsModel.fromJson(Map<String, dynamic> j) => LevelsModel(
@@ -69,6 +109,14 @@ class LevelsModel {
             (j['levels'] as Map? ?? {}).map((k, v) => MapEntry(k.toString(), v is num ? v.toDouble() : double.tryParse(v.toString()) ?? 0.0))),
         prevDay: Map<String, double>.from(
             (j['prev_day'] as Map? ?? {}).map((k, v) => MapEntry(k.toString(), v is num ? v.toDouble() : double.tryParse(v.toString()) ?? 0.0))),
+        ceStrike: (j['ce_strike'] as num?)?.toInt() ?? 0,
+        peStrike: (j['pe_strike'] as num?)?.toInt() ?? 0,
+        ceSymbol: j['ce_symbol'] ?? '',
+        peSymbol: j['pe_symbol'] ?? '',
+        ceToken:  (j['ce_token'] as num?)?.toInt() ?? 0,
+        peToken:  (j['pe_token'] as num?)?.toInt() ?? 0,
+        ceLtp:    (j['ce_ltp'] as num?)?.toDouble() ?? 0,
+        peLtp:    (j['pe_ltp'] as num?)?.toDouble() ?? 0,
       );
 }
 

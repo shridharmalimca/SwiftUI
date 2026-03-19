@@ -252,13 +252,19 @@ class StrategyViewModel extends ChangeNotifier {
       t['current_price'] = currentOptPrice;
       final pnlPct = ((entry - currentOptPrice) / entry) * 100;
       t['pnl'] = pnlPct;
+      final qty = (t['qty'] as num?)?.toInt() ?? 1;
+      t['pnl_total'] = ((entry - currentOptPrice) * qty * 100).round() / 100.0;
       final maxProfit = (t['max_profit_pct'] as num?)?.toDouble() ?? 0;
       if (pnlPct > maxProfit) t['max_profit_pct'] = pnlPct;
-      if (pnlPct >= 8.0) {
-        final steps = ((pnlPct - 8.0) / 2.0).floor();
-        var trailPct = 3.0 + steps * 2.0;
-        if (trailPct > 7.0) trailPct = 7.0;
-        final trailSl = entry * (1 + trailPct / 100);
+      // Trailing SL: at 7% profit, lock SL at cost (0% loss)
+      // Then trail: every +2% profit above 7% → move SL up by 2%, capped at 5% from entry
+      if (pnlPct >= 7.0) {
+        final steps = ((pnlPct - 7.0) / 2.0).floor();
+        var trailPct = 0.0 + steps * 2.0; // starts at cost (0%), moves up by 2% per step
+        if (trailPct > 5.0) trailPct = 5.0; // max trail = lock 5% profit
+        // For sold options: SL is ABOVE entry. Trail means lowering SL towards entry.
+        // trailSl = entry * (1 - trailPct/100) means locking trailPct% profit
+        final trailSl = entry * (1 - trailPct / 100);
         final currentSl = (t['sl_price'] as num?)?.toDouble() ?? double.infinity;
         if (trailSl < currentSl) {
           t['sl_price'] = trailSl;
@@ -276,6 +282,11 @@ class StrategyViewModel extends ChangeNotifier {
         t['exit_price'] = currentOptPrice;
         t['exit_reason'] = t['sl_trailing'] == true ? 'TRAIL SL' : 'SL HIT';
       }
+    }
+    // Recalculate total P&L across all trades
+    _stepTotalPnl = 0;
+    for (final t in _stepTrades) {
+      _stepTotalPnl += (t['pnl_total'] as num?)?.toDouble() ?? 0.0;
     }
   }
 
@@ -394,16 +405,16 @@ class StrategyViewModel extends ChangeNotifier {
       final tp = (t['tp_price'] as num).toDouble();
       var sl = (t['sl_price'] as num).toDouble();
 
-      // ── Trailing SL: once profit >= 8%, lock 3% and trail +2% per 2% ──
+      // ── Trailing SL: at 7% profit lock cost, then trail ──
       if (curPrice > 0 && entry > 0) {
         final profitPct = (entry - curPrice) / entry * 100;
         final prevMax = (t['max_profit_pct'] as num?)?.toDouble() ?? 0.0;
         final maxProfit = profitPct > prevMax ? profitPct : prevMax;
         t['max_profit_pct'] = maxProfit;
-        if (maxProfit >= 8) {
-          final steps = ((maxProfit - 8) / 2).floor();
-          var trailPct = 3.0 + (steps < 0 ? 0 : steps) * 2.0;
-          if (trailPct > 7.0) trailPct = 7.0;
+        if (maxProfit >= 7) {
+          final steps = ((maxProfit - 7) / 2).floor();
+          var trailPct = 0.0 + (steps < 0 ? 0 : steps) * 2.0;
+          if (trailPct > 5.0) trailPct = 5.0;
           final trailSl = (entry * (1 - trailPct / 100) * 100).round() / 100.0;
           if (trailSl < sl) {
             t['sl_price'] = trailSl;

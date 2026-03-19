@@ -2630,8 +2630,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
         kws.on_connect = _on_connect
         kws.on_error   = _on_error
 
-        t = threading.Thread(target=kws.connect, kwargs={"threaded": False}, daemon=True)
-        t.start()
+        kws.connect(threaded=True)
 
         # Keep WS alive until client disconnects
         while True:

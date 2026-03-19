@@ -2619,6 +2619,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                 traceback.print_exc()
 
         def _on_connect(ws, resp):
+            print(f"[KWS] Connected to Kite: {resp.get('peer', 'unknown') if isinstance(resp, dict) else resp}")
             # Subscribe to underlying + CE/PE option tokens + any open position tokens
             tokens_to_sub = [tok]
             if opt_state["ce_token"] and opt_state["ce_token"] not in tokens_to_sub:
@@ -2628,17 +2629,24 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             for pos in _positions:
                 if pos["status"] == "OPEN" and pos["token"] not in tokens_to_sub:
                     tokens_to_sub.append(pos["token"])
+            print(f"[KWS] Subscribing to {len(tokens_to_sub)} tokens: {tokens_to_sub}")
             ws.subscribe(tokens_to_sub)
             ws.set_mode(ws.MODE_FULL, tokens_to_sub)
 
+        def _on_close(ws, code, reason):
+            print(f"[KWS] Connection closed: {code} - {reason}")
+
         def _on_error(ws, code, reason):
+            print(f"[KWS] Error: {code} - {reason}")
             asyncio.run_coroutine_threadsafe(
                 websocket.send_text(json.dumps({"type": "error", "message": str(reason)})), loop)
 
         kws.on_ticks   = _on_ticks
         kws.on_connect = _on_connect
+        kws.on_close   = _on_close
         kws.on_error   = _on_error
 
+        print(f"[KWS] Starting KiteTicker with api_key={_state['api_key'][:6]}... token={access_token[:10]}... tok={tok}")
         kws.connect(threaded=True)
 
         # Keep WS alive until client disconnects

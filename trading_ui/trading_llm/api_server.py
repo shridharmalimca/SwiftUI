@@ -2270,26 +2270,56 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
         }))
 
         # Candle builder state + volume context
-        state = {"current": None, "closed_candles": [], "total_vol": 0}
+        state = {"current": None, "closed_candles": [], "total_vol": 0,
+                 "vol_at_candle_start": 0}
+
+        # ── Load today's historical candles and send to frontend ──
+        # Note: _ws_enrich_full must be defined first (it's defined below),
+        # so we define the helper inline and call after _ws_enrich_full is defined.
+        _hist_candles_to_send = []
+        try:
+            today_str = datetime.date.today().strftime("%Y-%m-%d")
+            hist_raw = kite.historical_data(tok, today_str, today_str,
+                                            "%dminute" % interval, oi=True)
+            for c in hist_raw:
+                candle = {
+                    "time": c["date"].strftime("%H:%M") if hasattr(c["date"], "strftime") else str(c["date"])[11:16],
+                    "open": c["open"], "high": c["high"],
+                    "low": c["low"], "close": c["close"],
+                    "volume": c["volume"], "oi": c.get("oi", 0),
+                }
+                _hist_candles_to_send.append(candle)
+            if _hist_candles_to_send:
+                state["total_vol"] = sum(c["volume"] for c in _hist_candles_to_send)
+        except Exception as e:
+            print(f"[WS] Could not load historical candles: {e}")
+            import traceback; traceback.print_exc()
 
         def bucket(ts, mins):
             total = ts.hour * 60 + ts.minute
             b = (total // mins) * mins
             return ts.replace(hour=b // 60, minute=b % 60, second=0, microsecond=0)
 
-        def on_tick(ltp, ts):
+        def on_tick(ltp, ts, vol_traded=0, oi=0):
             b = bucket(ts, interval)
             cur = state["current"]
             closed = None
             if cur is None:
-                state["current"] = {"time": b, "open": ltp, "high": ltp, "low": ltp, "close": ltp, "volume": 0}
+                state["current"] = {"time": b, "open": ltp, "high": ltp, "low": ltp,
+                                    "close": ltp, "volume": 0, "oi": oi}
+                state["vol_at_candle_start"] = vol_traded
             elif b == cur["time"]:
                 cur["high"]  = max(cur["high"], ltp)
                 cur["low"]   = min(cur["low"], ltp)
                 cur["close"] = ltp
+                cur["volume"] = max(0, vol_traded - state["vol_at_candle_start"])
+                if oi:
+                    cur["oi"] = oi
             else:
                 closed = dict(cur)
-                state["current"] = {"time": b, "open": ltp, "high": ltp, "low": ltp, "close": ltp, "volume": 0}
+                state["current"] = {"time": b, "open": ltp, "high": ltp, "low": ltp,
+                                    "close": ltp, "volume": 0, "oi": oi}
+                state["vol_at_candle_start"] = vol_traded
             return closed
 
         def _ws_enrich_full(candle, commit=True):
@@ -2465,6 +2495,15 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             enriched["trade_action"] = _trade_action(enriched)
             return enriched
 
+        # ── Send historical candles using _ws_enrich_full ──
+        for candle in _hist_candles_to_send:
+            enriched = _ws_enrich_full(candle, commit=True)
+            state["closed_candles"].append(enriched)
+            await websocket.send_text(json.dumps(
+                {"type": "candle_close", "candle": enriched}, default=str))
+        if _hist_candles_to_send:
+            print(f"[WS] Sent {len(_hist_candles_to_send)} historical candles")
+
         from kiteconnect import KiteTicker
         access_token = _state["access_token"]
         kws = KiteTicker(_state["api_key"], access_token)
@@ -2524,8 +2563,10 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                 ts = tick.get("timestamp") or datetime.datetime.now()
                 if isinstance(ts, str):
                     ts = datetime.datetime.fromisoformat(ts)
+                vol_traded = tick.get("volume_traded", 0) or tick.get("volume", 0) or 0
+                tick_oi = tick.get("oi", 0) or 0
 
-                closed = on_tick(price, ts)
+                closed = on_tick(price, ts, vol_traded, tick_oi)
 
                 # LTP update with fully enriched forming candle + option LTPs
                 zone = camarilla.signal_from_price(lv, price)

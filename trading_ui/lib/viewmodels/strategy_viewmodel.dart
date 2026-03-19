@@ -116,6 +116,7 @@ class StrategyViewModel extends ChangeNotifier {
 
   // ── Live WebSocket ────────────────────────────────────────────────────────
 
+  bool _liveTicksStarted = false; // true after first LTP event (live ticks flowing)
   CandleModel? _liveCurrentCandle;  // forming candle
   CandleModel? get liveCurrentCandle => _liveCurrentCandle;
 
@@ -132,10 +133,13 @@ class StrategyViewModel extends ChangeNotifier {
     _liveTpPct = tpPct;
     _liveSlPct = slPct;
     _cancelSubs();
+    _candles.clear();
+    _stepTrades.clear();
+    _liveTicksStarted = false;
     _ws.connect(_symbol, exchange: _exchange, interval: _interval);
     _liveActive = true;
     _liveCurrentCandle = null;
-    _statusMsg  = 'Live feed active — waiting for candles...';
+    _statusMsg  = 'Live feed active — loading candles...';
     notifyListeners();
 
     _levelsSub = _ws.levelsStream.listen((lv) {
@@ -158,12 +162,16 @@ class StrategyViewModel extends ChangeNotifier {
     _candleSub = _ws.candleStream.listen((candle) {
       _candles.add(candle);
       _liveCurrentCandle = null;
+      _statusMsg = 'Live: ${_candles.length} candles';
       // Place trade using real-time WS option prices (no HTTP call needed)
-      _onLiveCandleClose(candle);
+      if (_liveActive && _levels != null) {
+        _onLiveCandleClose(candle);
+      }
       notifyListeners();
     });
 
     _ltpSub = _ws.ltpStream.listen((data) {
+      _liveTicksStarted = true;
       _ltp     = (data['ltp'] as num?)?.toDouble() ?? 0;
       _ltpZone = data['zone'] ?? '';
       final cc = data['current_candle'];
@@ -188,6 +196,8 @@ class StrategyViewModel extends ChangeNotifier {
 
   /// Auto-place trade when a live candle closes with BUY/SELL trade_action
   void _onLiveCandleClose(CandleModel candle) {
+    // Only place trades on candles from live ticks, not historical batch
+    if (!_liveTicksStarted) return;
     final action = candle.tradeAction;
     if (action != 'BUY' && action != 'SELL') return;
 

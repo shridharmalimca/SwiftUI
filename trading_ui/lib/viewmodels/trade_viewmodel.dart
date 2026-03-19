@@ -16,6 +16,7 @@ class TradeViewModel extends ChangeNotifier {
   int _lots = 1;
   double _tpPct = 20.0;
   double _slPct = 20.0;
+  int _minScore = 50;
 
   // Strikes
   List<StrikeInfo> _ceStrikes = [];
@@ -44,6 +45,7 @@ class TradeViewModel extends ChangeNotifier {
   int get lots => _lots;
   double get tpPct => _tpPct;
   double get slPct => _slPct;
+  int get minScore => _minScore;
   List<StrikeInfo> get ceStrikes => _ceStrikes;
   List<StrikeInfo> get peStrikes => _peStrikes;
   double get spot => _spot;
@@ -165,6 +167,11 @@ class TradeViewModel extends ChangeNotifier {
 
   void setSlPct(double pct) {
     _slPct = pct;
+    notifyListeners();
+  }
+
+  void setMinScore(int score) {
+    _minScore = score;
     notifyListeners();
   }
 

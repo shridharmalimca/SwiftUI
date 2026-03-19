@@ -17,6 +17,7 @@ class _StrategyViewState extends State<StrategyView> {
   final _tpCtrl = TextEditingController(text: '20');
   final _slCtrl = TextEditingController(text: '20');
   final _lotsCtrl = TextEditingController(text: '1');
+  final _minScoreCtrl = TextEditingController(text: '50');
   int? _expandedIdx;
 
   @override
@@ -25,6 +26,7 @@ class _StrategyViewState extends State<StrategyView> {
     _tpCtrl.dispose();
     _slCtrl.dispose();
     _lotsCtrl.dispose();
+    _minScoreCtrl.dispose();
     super.dispose();
   }
 
@@ -174,7 +176,7 @@ class _StrategyViewState extends State<StrategyView> {
               _actionBtn('Stop Live', Icons.stop, Colors.red.shade700, vm.stopLive)
             else
               _actionBtn('Go Live', Icons.stream, const Color(0xFF00C897),
-                  () { final t = context.read<TradeViewModel>(); vm.setSymbol(_symbolCtrl.text.trim()); vm.clearDate(); vm.startLive(tpPct: t.tpPct, slPct: t.slPct, lots: t.lots); }),
+                  () { final t = context.read<TradeViewModel>(); vm.setSymbol(_symbolCtrl.text.trim()); vm.clearDate(); vm.startLive(tpPct: t.tpPct, slPct: t.slPct, lots: t.lots, minScore: t.minScore); }),
           ],
         ),
       );
@@ -843,6 +845,10 @@ class _StrategyViewState extends State<StrategyView> {
             _tradeField('SL%', _slCtrl, 50,
                 (v) => tvm.setSlPct(double.tryParse(v) ?? 30)),
             const SizedBox(width: 10),
+            // Min Score
+            _tradeField('Min Score', _minScoreCtrl, 65,
+                (v) => tvm.setMinScore(int.tryParse(v) ?? 50)),
+            const SizedBox(width: 10),
             // Dynamic info
             if (cfg != null)
               _tradeChip('Lot: ${cfg.lotSize}', Colors.white54),
@@ -1054,7 +1060,7 @@ class _StrategyViewState extends State<StrategyView> {
           // Next button
           InkWell(
             onTap: vm.stepIndex < vm.stepTotal - 1
-                ? () => vm.stepNext(tpPct: tvm.tpPct, slPct: tvm.slPct, lots: tvm.lots)
+                ? () => vm.stepNext(tpPct: tvm.tpPct, slPct: tvm.slPct, lots: tvm.lots, minScore: tvm.minScore)
                 : null,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -1120,6 +1126,40 @@ class _StrategyViewState extends State<StrategyView> {
                 const SizedBox(width: 6),
                 Text('Step Trades (${vm.stepTrades.length})',
                     style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
+                const SizedBox(width: 12),
+                // Win rate stats
+                Builder(builder: (_) {
+                  final s = vm.tradeStats;
+                  final w = s['wins'] as int;
+                  final l = s['losses'] as int;
+                  final o = s['open'] as int;
+                  final wr = s['winRate'] as double;
+                  final wrColor = wr >= 60 ? const Color(0xFF00C897) : (wr >= 40 ? Colors.amber : Colors.redAccent);
+                  return Row(children: [
+                    Text('W:$w', style: const TextStyle(color: Color(0xFF00C897), fontSize: 11, fontWeight: FontWeight.bold)),
+                    const SizedBox(width: 4),
+                    Text('L:$l', style: const TextStyle(color: Colors.redAccent, fontSize: 11, fontWeight: FontWeight.bold)),
+                    const SizedBox(width: 4),
+                    Text('O:$o', style: const TextStyle(color: Colors.amber, fontSize: 11)),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: wrColor.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(3),
+                        border: Border.all(color: wrColor.withValues(alpha: 0.4)),
+                      ),
+                      child: Text('${wr.toStringAsFixed(0)}% WR',
+                          style: TextStyle(color: wrColor, fontSize: 10, fontWeight: FontWeight.bold)),
+                    ),
+                  ]);
+                }),
+                const Spacer(),
+                // Total P&L
+                Text('Total: ${vm.stepTotalPnl >= 0 ? "+" : ""}₹${vm.stepTotalPnl.toStringAsFixed(0)}',
+                    style: TextStyle(
+                      color: vm.stepTotalPnl > 0 ? const Color(0xFF00C897) : (vm.stepTotalPnl < 0 ? Colors.redAccent : Colors.white54),
+                      fontSize: 11, fontWeight: FontWeight.bold)),
               ],
             ),
           ),

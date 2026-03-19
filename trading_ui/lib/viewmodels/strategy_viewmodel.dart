@@ -40,6 +40,7 @@ class StrategyViewModel extends ChangeNotifier {
   double _liveSlPct     = 20;
   int    _liveLots      = 1;
   int    _liveLotSize   = 1;
+  int    _liveMinScore  = 50;
 
   StreamSubscription?  _candleSub;
   StreamSubscription?  _ltpSub;
@@ -69,6 +70,17 @@ class StrategyViewModel extends ChangeNotifier {
   double get stepMargin    => _stepMargin;
   int    get stepOtmLevel  => _stepOtmLevel;
   int    get liveLotSize   => _liveLotSize;
+
+  // Win rate stats (computed from trades)
+  Map<String, dynamic> get tradeStats {
+    final closed = _stepTrades.where((t) => t['status'] == 'CLOSED' && t['is_hedge'] != true).toList();
+    final wins = closed.where((t) => ((t['pnl'] as num?)?.toDouble() ?? 0) > 0).length;
+    final losses = closed.where((t) => ((t['pnl'] as num?)?.toDouble() ?? 0) < 0).length;
+    final total = closed.length;
+    final open = _stepTrades.where((t) => t['status'] == 'OPEN' && t['is_hedge'] != true).length;
+    final winRate = total > 0 ? (wins * 100.0 / total) : 0.0;
+    return {'wins': wins, 'losses': losses, 'total': total, 'open': open, 'winRate': winRate};
+  }
 
   /// Current step's dynamic CE/PE strikes (from candle data)
   int get stepStrikeCe => _stepperActive && _stepIndex >= 0 && _stepIndex < _stepCandles.length
@@ -168,10 +180,11 @@ class StrategyViewModel extends ChangeNotifier {
   double get livePeLtp => (_liveStrikeInfo['pe_ltp'] as num?)?.toDouble() ?? 0;
   String get liveExpiry => _liveStrikeInfo['expiry']?.toString() ?? '';
 
-  void startLive({double tpPct = 20, double slPct = 20, int lots = 1}) {
+  void startLive({double tpPct = 20, double slPct = 20, int lots = 1, int minScore = 50}) {
     _liveTpPct = tpPct;
     _liveSlPct = slPct;
     _liveLots = lots;
+    _liveMinScore = minScore;
     _cancelSubs();
     _candles.clear();
     _liveTicksStarted = false;
@@ -242,6 +255,9 @@ class StrategyViewModel extends ChangeNotifier {
     if (!_liveTicksStarted) return;
     final action = candle.tradeAction;
     if (action != 'BUY' && action != 'SELL') return;
+
+    // Score gate: skip if below minimum score threshold
+    if (candle.strongScore < _liveMinScore) return;
 
     final wantType = action == 'SELL' ? 'CE' : 'PE';
     final hasSameOpen = _stepTrades.any(
@@ -466,7 +482,7 @@ class StrategyViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void stepNext({required double tpPct, required double slPct, required int lots}) {
+  void stepNext({required double tpPct, required double slPct, required int lots, int minScore = 50}) {
     if (!_stepperActive || _stepIndex >= _stepCandles.length - 1) return;
     _stepIndex++;
 
@@ -563,6 +579,12 @@ class StrategyViewModel extends ChangeNotifier {
       final action = candle.tradeAction;
       final wantType = action == 'SELL' ? 'CE' : (action == 'BUY' ? 'PE' : null);
 
+      // Score gate: skip if below minimum score threshold
+      final candleScore = candle.strongScore;
+      if (wantType != null && candleScore < minScore) {
+        // Skip this trade — score too low
+      } else {
+
       // Don't open if same type already open or was closed this step
       final hasSameOpen = wantType != null && _stepTrades.any(
         (t) => t['option_type'] == wantType &&
@@ -610,6 +632,7 @@ class StrategyViewModel extends ChangeNotifier {
           if (isAvail && sym.isNotEmpty) _fetchMargin(sym, qty, entryPrice);
         }
       }
+      } // else (score gate)
     }
 
     // Compute total P&L

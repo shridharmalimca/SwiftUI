@@ -436,6 +436,60 @@ def options_strikes(underlying: str, expiry: str, otm_count: int = 6):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _find_hedge_strike(kite, instruments, underlying: str, option_type: str,
+                       exp_date, spot: float, max_price: float = 4.0):
+    """Find a far OTM strike whose LTP is around max_price (₹3-4) for hedging.
+
+    For CE hedge: look for strikes far above spot.
+    For PE hedge: look for strikes far below spot.
+    Returns dict with strike, symbol, token, ltp or None.
+    """
+    gap = _strike_gap(underlying)
+    base = underlying.upper()
+    # Collect candidate instruments sorted by distance from ATM
+    candidates = []
+    for inst in instruments:
+        if (inst["name"].upper() == base
+                and inst["expiry"] == exp_date
+                and inst["instrument_type"] == option_type
+                and inst.get("lot_size", 0) > 0):
+            dist = abs(inst["strike"] - spot)
+            if option_type == "CE" and inst["strike"] > spot + gap * 6:
+                candidates.append((dist, inst))
+            elif option_type == "PE" and inst["strike"] < spot - gap * 6:
+                candidates.append((dist, inst))
+    candidates.sort(key=lambda x: x[0])  # nearest far-OTM first
+    if not candidates:
+        return None
+
+    # Batch quote up to 10 candidates
+    batch = candidates[:10]
+    tokens_q = [f"NFO:{c[1]['tradingsymbol']}" for c in batch]
+    try:
+        quotes = kite.quote(tokens_q)
+    except Exception:
+        return None
+
+    # Find the one closest to max_price
+    best = None
+    best_diff = float("inf")
+    for _, inst in batch:
+        q = quotes.get(f"NFO:{inst['tradingsymbol']}", {})
+        ltp = q.get("last_price", 0)
+        if ltp <= 0:
+            continue
+        diff = abs(ltp - max_price)
+        if diff < best_diff:
+            best_diff = diff
+            best = {
+                "strike": int(inst["strike"]),
+                "symbol": inst["tradingsymbol"],
+                "token": inst["instrument_token"],
+                "ltp": ltp,
+            }
+    return best
+
+
 @app.get("/options/live-strikes/{underlying}")
 def options_live_strikes(underlying: str, otm: int = 3):
     """Return dynamic CE/PE strikes + live option LTP based on current spot price."""
@@ -2262,6 +2316,18 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
         except Exception:
             pass
 
+        # Find hedge strikes (far OTM ~₹3-4 for margin benefit)
+        hedge_ce = hedge_pe = None
+        try:
+            hedge_ce = _find_hedge_strike(kite, instruments, symbol.upper(), "CE", exp_date, spot)
+            hedge_pe = _find_hedge_strike(kite, instruments, symbol.upper(), "PE", exp_date, spot)
+            if hedge_ce:
+                print(f"[WS] Hedge CE: {hedge_ce['strike']} @ ₹{hedge_ce['ltp']}", flush=True)
+            if hedge_pe:
+                print(f"[WS] Hedge PE: {hedge_pe['strike']} @ ₹{hedge_pe['ltp']}", flush=True)
+        except Exception as e:
+            print(f"[WS] Could not find hedge strikes: {e}", flush=True)
+
         await websocket.send_text(json.dumps({
             "type": "init",
             "symbol": sym,
@@ -2276,6 +2342,8 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             "ce_ltp": opt_state["ce_ltp"],
             "pe_ltp": opt_state["pe_ltp"],
             "lot_size": ws_lot_size,
+            "hedge_ce": hedge_ce,
+            "hedge_pe": hedge_pe,
         }))
 
         # Candle builder state + volume context

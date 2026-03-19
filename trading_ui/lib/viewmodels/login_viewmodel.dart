@@ -4,14 +4,12 @@ import '../models/auth_state.dart';
 import '../services/api_service.dart';
 import '../services/backend_service.dart';
 import '../services/websocket_service.dart';
-import 'model_viewmodel.dart';
 
 enum LoginStep { credentials, requestToken, loggedIn }
 
 class LoginViewModel extends ChangeNotifier {
   final ApiService _api;
   final BackendService _backend;
-  final ModelViewModel? _modelVm;
   final WebSocketService? _ws;
 
   AuthState _auth = const AuthState();
@@ -27,8 +25,8 @@ class LoginViewModel extends ChangeNotifier {
   bool       get backendReady => _backendReady;
   int        get backendPort  => _backend.port;
 
-  LoginViewModel(this._api, this._backend, {ModelViewModel? modelVm, WebSocketService? ws})
-      : _modelVm = modelVm, _ws = ws {
+  LoginViewModel(this._api, this._backend, {WebSocketService? ws})
+      : _ws = ws {
     _init();
   }
 
@@ -45,8 +43,6 @@ class LoginViewModel extends ChangeNotifier {
     // Tell ApiService and WebSocketService which port the backend is running on
     _api.setPort(_backend.port);
     _ws?.setPort(_backend.port);
-    // Backend is up — trigger model config load
-    _modelVm?.loadConfig();
     // Load saved credentials from backend config
     try {
       final creds = await _api.getCredentials();

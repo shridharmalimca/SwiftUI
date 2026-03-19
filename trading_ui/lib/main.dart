@@ -4,15 +4,9 @@ import 'services/api_service.dart';
 import 'services/backend_service.dart';
 import 'services/websocket_service.dart';
 import 'viewmodels/login_viewmodel.dart';
-import 'viewmodels/model_viewmodel.dart';
-import 'viewmodels/price_action_viewmodel.dart';
-import 'viewmodels/signals_viewmodel.dart';
 import 'viewmodels/strategy_viewmodel.dart';
 import 'viewmodels/trade_viewmodel.dart';
 import 'views/login_view.dart';
-import 'views/model_view.dart';
-import 'views/price_action_view.dart';
-import 'views/signals_view.dart';
 import 'views/strategy_view.dart';
 
 void main() {
@@ -27,21 +21,15 @@ class TradingApp extends StatelessWidget {
     final apiService     = ApiService();
     final backendService = BackendService();
     final wsService      = WebSocketService();
-    final modelVm        = ModelViewModel(apiService);
-    final signalsVm      = SignalsViewModel(apiService);
-    final priceActionVm  = PriceActionViewModel(apiService);
     final tradeVm        = TradeViewModel(apiService, wsService);
 
     return MultiProvider(
       providers: [
         ChangeNotifierProvider(
             create: (_) => LoginViewModel(apiService, backendService,
-                modelVm: modelVm, ws: wsService)),
+                ws: wsService)),
         ChangeNotifierProvider(
             create: (_) => StrategyViewModel(apiService, wsService)),
-        ChangeNotifierProvider.value(value: modelVm),
-        ChangeNotifierProvider.value(value: signalsVm),
-        ChangeNotifierProvider.value(value: priceActionVm),
         ChangeNotifierProvider.value(value: tradeVm),
       ],
       child: MaterialApp(
@@ -79,7 +67,7 @@ class _MainShellState extends State<MainShell> with SingleTickerProviderStateMix
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 5, vsync: this);
+    _tabs = TabController(length: 2, vsync: this);
   }
 
   @override
@@ -115,9 +103,6 @@ class _MainShellState extends State<MainShell> with SingleTickerProviderStateMix
           tabs: const [
             Tab(icon: Icon(Icons.lock_outline, size: 18), text: 'Login'),
             Tab(icon: Icon(Icons.analytics_outlined, size: 18), text: 'Strategy'),
-            Tab(icon: Icon(Icons.candlestick_chart, size: 18), text: 'Price Action'),
-            Tab(icon: Icon(Icons.school_outlined, size: 18), text: 'Training'),
-            Tab(icon: Icon(Icons.smart_toy_outlined, size: 18), text: 'Model'),
           ],
         ),
       ),
@@ -126,9 +111,6 @@ class _MainShellState extends State<MainShell> with SingleTickerProviderStateMix
         children: const [
           LoginView(),
           StrategyView(),
-          PriceActionView(),
-          SignalsView(),
-          ModelView(),
         ],
       ),
     );

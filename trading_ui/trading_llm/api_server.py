@@ -2258,7 +2258,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
         # Get lot size from instruments
         ws_lot_size = 1
         try:
-            ws_lot_size = _get_lot_size(instruments, sym)
+            ws_lot_size = _get_lot_size(instruments, symbol.upper())
         except Exception:
             pass
 

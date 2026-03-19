@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/trading_models.dart';
 import '../services/api_service.dart';
 import '../services/websocket_service.dart';
@@ -71,7 +73,41 @@ class StrategyViewModel extends ChangeNotifier {
   int get stepStrikePe => _stepperActive && _stepIndex >= 0 && _stepIndex < _stepCandles.length
       ? ((_stepCandles[_stepIndex]['pe_strike'] as num?)?.toInt() ?? 0) : 0;
 
-  StrategyViewModel(this._api, this._ws);
+  StrategyViewModel(this._api, this._ws) {
+    _loadTrades();
+  }
+
+  // ── Trade Persistence ──────────────────────────────────────────────────────
+
+  static String get _todayKey {
+    final now = DateTime.now();
+    return 'trades_${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+  }
+
+  Future<void> _saveTrades() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final json = jsonEncode(_stepTrades);
+      await prefs.setString(_todayKey, json);
+    } catch (_) {}
+  }
+
+  Future<void> _loadTrades() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final json = prefs.getString(_todayKey);
+      if (json != null && json.isNotEmpty) {
+        final List<dynamic> decoded = jsonDecode(json);
+        _stepTrades = decoded.map((e) => Map<String, dynamic>.from(e)).toList();
+        _stepTotalPnl = 0;
+        for (final t in _stepTrades) {
+          _stepTotalPnl += (t['pnl_total'] as num?)?.toDouble() ?? 0.0;
+        }
+        _statusMsg = 'Restored ${_stepTrades.length} trades from today';
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
 
   // ── Config setters ────────────────────────────────────────────────────────
 
@@ -134,7 +170,6 @@ class StrategyViewModel extends ChangeNotifier {
     _liveSlPct = slPct;
     _cancelSubs();
     _candles.clear();
-    _stepTrades.clear();
     _liveTicksStarted = false;
     _ws.connect(_symbol, exchange: _exchange, interval: _interval);
     _liveActive = true;
@@ -238,6 +273,7 @@ class StrategyViewModel extends ChangeNotifier {
       'margin': 0.0,
     });
     _statusMsg = 'Live trade: SELL $strike $wantType @ ₹${entryPrice.toStringAsFixed(1)}';
+    _saveTrades();
   }
 
   /// Update P&L for open live trades using real option prices
@@ -286,6 +322,7 @@ class StrategyViewModel extends ChangeNotifier {
     for (final t in _stepTrades) {
       _stepTotalPnl += (t['pnl_total'] as num?)?.toDouble() ?? 0.0;
     }
+    _saveTrades();
   }
 
   void stopLive() {
@@ -510,6 +547,7 @@ class StrategyViewModel extends ChangeNotifier {
     }
 
     _statusMsg = 'Step ${_stepIndex + 1}/${_stepCandles.length}';
+    _saveTrades();
     notifyListeners();
   }
 
@@ -547,6 +585,7 @@ class StrategyViewModel extends ChangeNotifier {
     for (final tr in _stepTrades) {
       _stepTotalPnl += (tr['pnl_total'] as num?)?.toDouble() ?? 0.0;
     }
+    _saveTrades();
     notifyListeners();
   }
 

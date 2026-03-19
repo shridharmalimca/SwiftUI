@@ -2255,6 +2255,13 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
         except Exception as e:
             print(f"[WS] Could not fetch initial option LTPs: {e}")
 
+        # Get lot size from instruments
+        ws_lot_size = 1
+        try:
+            ws_lot_size = _get_lot_size(instruments, sym)
+        except Exception:
+            pass
+
         await websocket.send_text(json.dumps({
             "type": "init",
             "symbol": sym,
@@ -2268,6 +2275,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             "pe_token": opt_state["pe_token"],
             "ce_ltp": opt_state["ce_ltp"],
             "pe_ltp": opt_state["pe_ltp"],
+            "lot_size": ws_lot_size,
         }))
 
         # Candle builder state + volume context

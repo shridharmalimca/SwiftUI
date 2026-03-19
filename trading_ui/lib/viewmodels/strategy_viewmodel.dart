@@ -256,12 +256,11 @@ class StrategyViewModel extends ChangeNotifier {
       t['pnl_total'] = ((entry - currentOptPrice) * qty * 100).round() / 100.0;
       final maxProfit = (t['max_profit_pct'] as num?)?.toDouble() ?? 0;
       if (pnlPct > maxProfit) t['max_profit_pct'] = pnlPct;
-      // Trailing SL: at 7% profit, lock SL at cost (0% loss)
-      // Then trail: every +2% profit above 7% → move SL up by 2%, capped at 5% from entry
+      // Trailing SL: at 7% profit, lock 1.5% profit (covers charges)
       if (pnlPct >= 7.0) {
         final steps = ((pnlPct - 7.0) / 2.0).floor();
-        var trailPct = 0.0 + steps * 2.0; // starts at cost (0%), moves up by 2% per step
-        if (trailPct > 5.0) trailPct = 5.0; // max trail = lock 5% profit
+        var trailPct = 1.5 + steps * 2.0;
+        if (trailPct > 5.0) trailPct = 5.0;
         // For sold options: SL is ABOVE entry. Trail means lowering SL towards entry.
         // trailSl = entry * (1 - trailPct/100) means locking trailPct% profit
         final trailSl = entry * (1 - trailPct / 100);
@@ -405,7 +404,7 @@ class StrategyViewModel extends ChangeNotifier {
       final tp = (t['tp_price'] as num).toDouble();
       var sl = (t['sl_price'] as num).toDouble();
 
-      // ── Trailing SL: at 7% profit lock cost, then trail ──
+      // ── Trailing SL: at 7% profit lock 1.5%, then trail ──
       if (curPrice > 0 && entry > 0) {
         final profitPct = (entry - curPrice) / entry * 100;
         final prevMax = (t['max_profit_pct'] as num?)?.toDouble() ?? 0.0;
@@ -413,7 +412,7 @@ class StrategyViewModel extends ChangeNotifier {
         t['max_profit_pct'] = maxProfit;
         if (maxProfit >= 7) {
           final steps = ((maxProfit - 7) / 2).floor();
-          var trailPct = 0.0 + (steps < 0 ? 0 : steps) * 2.0;
+          var trailPct = 1.5 + (steps < 0 ? 0 : steps) * 2.0;
           if (trailPct > 5.0) trailPct = 5.0;
           final trailSl = (entry * (1 - trailPct / 100) * 100).round() / 100.0;
           if (trailSl < sl) {

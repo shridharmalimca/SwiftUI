@@ -53,7 +53,7 @@ class _StrategyViewState extends State<StrategyView> {
           _buildConfigBar(vm),
           _buildStatusBar(vm),
           _buildLevelsRow(vm),
-          Expanded(child: _buildCandleTable(vm)),
+          Expanded(child: _buildCandleTable(vm, tvm.minScore)),
           // Trade messages
           if (tvm.error.isNotEmpty) _buildTradeMsg(tvm.error, true),
           if (tvm.message.isNotEmpty) _buildTradeMsg(tvm.message, false),
@@ -274,7 +274,7 @@ class _StrategyViewState extends State<StrategyView> {
 
   // ── Candle Table ───────────────────────────────────────────────────────────
 
-  Widget _buildCandleTable(StrategyViewModel vm) {
+  Widget _buildCandleTable(StrategyViewModel vm, int minScore) {
     if (vm.loading) {
       return const Center(
           child: CircularProgressIndicator(color: Color(0xFF387ADF)));
@@ -313,7 +313,7 @@ class _StrategyViewState extends State<StrategyView> {
               // First row is the live forming candle
               if (hasLiveCandle && i == 0) {
                 final c = vm.liveCurrentCandle!;
-                return _candleRow(c, isLive: true);
+                return _candleRow(c, isLive: true, minScore: minScore);
               }
               final adjustedI = hasLiveCandle ? i - 1 : i;
               final realIdx = vm.candles.length - 1 - adjustedI;
@@ -334,7 +334,7 @@ class _StrategyViewState extends State<StrategyView> {
                           border: Border.all(color: const Color(0xFF387ADF), width: 1.5),
                           borderRadius: BorderRadius.circular(2),
                         ) : null,
-                        child: _candleRow(c, highlight: isExpanded || isStep),
+                        child: _candleRow(c, highlight: isExpanded || isStep, minScore: minScore),
                       ),
                     ),
                   ),
@@ -531,7 +531,7 @@ class _StrategyViewState extends State<StrategyView> {
         ),
       );
 
-  Widget _candleRow(CandleModel c, {bool highlight = false, bool isLive = false}) {
+  Widget _candleRow(CandleModel c, {bool highlight = false, bool isLive = false, int minScore = 0}) {
     final sigColor = _signalColor(c.signal);
     final trendIcon = c.trend == 'UP' ? '▲' : c.trend == 'DOWN' ? '▼' : '—';
     final trendColor = c.trend == 'UP'
@@ -598,7 +598,7 @@ class _StrategyViewState extends State<StrategyView> {
             _bdSignalCell(c.signal, sigColor,     80, c.scoreBd),
             _bdCell(c.levelSignal,               170, c.scoreBd, 'lvl_sig', color: lsColor, bold: c.levelSignal.isNotEmpty),
             _strongSignalBadge(c.strongSignal, c.strongScore, 110),
-            _tradeActionBadge(c.tradeAction, 80),
+            _tradeActionBadge(c.strongScore >= minScore ? c.tradeAction : '', 80),
             SizedBox(width: 200, child: Text(c.reason,
                 style: const TextStyle(color: Colors.white54, fontSize: 11),
                 overflow: TextOverflow.ellipsis)),

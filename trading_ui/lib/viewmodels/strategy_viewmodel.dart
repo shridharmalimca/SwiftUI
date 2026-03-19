@@ -294,15 +294,14 @@ class StrategyViewModel extends ChangeNotifier {
       if (pnlPct > maxProfit) t['max_profit_pct'] = pnlPct;
       // Trailing SL: at 7% profit, lock 1.5% (covers charges), then trail 5.5% below peak
       if (pnlPct >= 7.0) {
-        final trailPct = pnlPct - 5.5; // always 5.5% below current profit
+        final trailPct = pnlPct - 5.5;
         if (trailPct > 0) {
-        // For sold options: SL is ABOVE entry. Trail means lowering SL towards entry.
-        // trailSl = entry * (1 - trailPct/100) means locking trailPct% profit
-        final trailSl = entry * (1 - trailPct / 100);
-        final currentSl = (t['sl_price'] as num?)?.toDouble() ?? double.infinity;
-        if (trailSl < currentSl) {
-          t['sl_price'] = trailSl;
-          t['sl_trailing'] = true;
+          final trailSl = entry * (1 - trailPct / 100);
+          final currentSl = (t['sl_price'] as num?)?.toDouble() ?? double.infinity;
+          if (trailSl < currentSl) {
+            t['sl_price'] = trailSl;
+            t['sl_trailing'] = true;
+          }
         }
       }
       final tpPrice = (t['tp_price'] as num?)?.toDouble() ?? 0;
@@ -447,13 +446,14 @@ class StrategyViewModel extends ChangeNotifier {
         final maxProfit = profitPct > prevMax ? profitPct : prevMax;
         t['max_profit_pct'] = maxProfit;
         if (maxProfit >= 7) {
-          final trailPct = maxProfit - 5.5; // always 5.5% below peak
+          final trailPct = maxProfit - 5.5;
           if (trailPct > 0) {
-          final trailSl = (entry * (1 - trailPct / 100) * 100).round() / 100.0;
-          if (trailSl < sl) {
-            t['sl_price'] = trailSl;
-            t['sl_trailing'] = true;
-            sl = trailSl;
+            final trailSl = (entry * (1 - trailPct / 100) * 100).round() / 100.0;
+            if (trailSl < sl) {
+              t['sl_price'] = trailSl;
+              t['sl_trailing'] = true;
+              sl = trailSl;
+            }
           }
         }
       }

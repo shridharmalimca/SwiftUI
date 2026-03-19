@@ -194,6 +194,8 @@ class StrategyViewModel extends ChangeNotifier {
         'pe_token': lv.peToken,
         'ce_ltp': lv.ceLtp,
         'pe_ltp': lv.peLtp,
+        'hedge_ce': lv.hedgeCe,
+        'hedge_pe': lv.hedgePe,
       };
       _statusMsg = 'Connected: ${lv.symbol}';
       notifyListeners();
@@ -278,6 +280,44 @@ class StrategyViewModel extends ChangeNotifier {
       'margin': 0.0,
     });
     _statusMsg = 'Live trade: SELL $strike $wantType @ ₹${entryPrice.toStringAsFixed(1)}';
+
+    // Place hedge BUY trade (far OTM for margin benefit, no TP/SL)
+    final hedgeInfo = wantType == 'CE'
+        ? _liveStrikeInfo['hedge_ce'] as Map<String, dynamic>?
+        : _liveStrikeInfo['hedge_pe'] as Map<String, dynamic>?;
+    if (hedgeInfo != null) {
+      final hedgeStrike = (hedgeInfo['strike'] as num?)?.toInt() ?? 0;
+      final hedgeLtp = (hedgeInfo['ltp'] as num?)?.toDouble() ?? 0;
+      final hedgeSym = hedgeInfo['symbol'] ?? '';
+      if (hedgeStrike > 0 && hedgeLtp > 0) {
+        _stepTrades.add({
+          'option_type': wantType,
+          'symbol': hedgeSym,
+          'strike': hedgeStrike,
+          'expiry': liveExpiry,
+          'entry_price': hedgeLtp,
+          'current_price': hedgeLtp,
+          'exit_price': null,
+          'tp_price': 0.0,
+          'sl_price': 0.0,
+          'qty': _liveLots * _liveLotSize,
+          'lots': _liveLots,
+          'pnl': 0.0,
+          'pnl_total': 0.0,
+          'max_profit_pct': 0.0,
+          'sl_trailing': false,
+          'status': 'OPEN',
+          'entry_time': candle.time,
+          'exit_time': null,
+          'exit_reason': null,
+          'action': 'BUY $hedgeStrike $wantType (HEDGE)',
+          'margin': 0.0,
+          'is_hedge': true,
+        });
+        _statusMsg += ' + HEDGE BUY $hedgeStrike @ ₹${hedgeLtp.toStringAsFixed(1)}';
+      }
+    }
+
     _saveTrades();
   }
 
@@ -290,35 +330,52 @@ class StrategyViewModel extends ChangeNotifier {
       final optType = t['option_type'];
       final currentOptPrice = optType == 'CE' ? liveCeLtp : livePeLtp;
       if (currentOptPrice <= 0) continue;
-      t['current_price'] = currentOptPrice;
-      final pnlPct = ((entry - currentOptPrice) / entry) * 100;
-      t['pnl'] = pnlPct;
+      final isHedge = t['is_hedge'] == true;
+
+      // Hedge trades don't track real-time price (far OTM, no streaming)
+      if (!isHedge) {
+        t['current_price'] = currentOptPrice;
+      }
+
+      final curPrice = (t['current_price'] as num?)?.toDouble() ?? entry;
       final qty = (t['qty'] as num?)?.toInt() ?? 1;
-      t['pnl_total'] = ((entry - currentOptPrice) * qty * 100).round() / 100.0;
-      final maxProfit = (t['max_profit_pct'] as num?)?.toDouble() ?? 0;
-      if (pnlPct > maxProfit) t['max_profit_pct'] = pnlPct;
-      // Trailing SL: at 7% profit, lock 1.5% (covers charges), then trail 5.5% below peak
-      if (pnlPct >= 7.0) {
-        final trailPct = pnlPct - 5.5;
-        if (trailPct > 0) {
-          final trailSl = entry * (1 - trailPct / 100);
-          final currentSl = (t['sl_price'] as num?)?.toDouble() ?? double.infinity;
-          if (trailSl < currentSl) {
-            t['sl_price'] = trailSl;
-            t['sl_trailing'] = true;
+
+      if (isHedge) {
+        // BUY trade P&L: (current - entry) * qty
+        final pnlPct = ((curPrice - entry) / entry) * 100;
+        t['pnl'] = pnlPct;
+        t['pnl_total'] = ((curPrice - entry) * qty * 100).round() / 100.0;
+        // No TP/SL for hedge trades — stays until day end
+      } else {
+        // SELL trade P&L: (entry - current) * qty
+        final pnlPct = ((entry - currentOptPrice) / entry) * 100;
+        t['pnl'] = pnlPct;
+        t['pnl_total'] = ((entry - currentOptPrice) * qty * 100).round() / 100.0;
+        final maxProfit = (t['max_profit_pct'] as num?)?.toDouble() ?? 0;
+        if (pnlPct > maxProfit) t['max_profit_pct'] = pnlPct;
+        // Trailing SL: at 7% profit, lock 1.5% (covers charges), then trail 5.5% below peak
+        if (pnlPct >= 7.0) {
+          final trailPct = pnlPct - 5.5;
+          if (trailPct > 0) {
+            final trailSl = entry * (1 - trailPct / 100);
+            final currentSl = (t['sl_price'] as num?)?.toDouble() ?? double.infinity;
+            if (trailSl < currentSl) {
+              t['sl_price'] = trailSl;
+              t['sl_trailing'] = true;
+            }
           }
         }
-      }
-      final tpPrice = (t['tp_price'] as num?)?.toDouble() ?? 0;
-      final slPrice = (t['sl_price'] as num?)?.toDouble() ?? double.infinity;
-      if (tpPrice > 0 && currentOptPrice <= tpPrice) {
-        t['status'] = 'CLOSED';
-        t['exit_price'] = currentOptPrice;
-        t['exit_reason'] = 'TP HIT';
-      } else if (currentOptPrice >= slPrice) {
-        t['status'] = 'CLOSED';
-        t['exit_price'] = currentOptPrice;
-        t['exit_reason'] = t['sl_trailing'] == true ? 'TRAIL SL' : 'SL HIT';
+        final tpPrice = (t['tp_price'] as num?)?.toDouble() ?? 0;
+        final slPrice = (t['sl_price'] as num?)?.toDouble() ?? double.infinity;
+        if (tpPrice > 0 && currentOptPrice <= tpPrice) {
+          t['status'] = 'CLOSED';
+          t['exit_price'] = currentOptPrice;
+          t['exit_reason'] = 'TP HIT';
+        } else if (currentOptPrice >= slPrice) {
+          t['status'] = 'CLOSED';
+          t['exit_price'] = currentOptPrice;
+          t['exit_reason'] = t['sl_trailing'] == true ? 'TRAIL SL' : 'SL HIT';
+        }
       }
     }
     // Recalculate total P&L across all trades
@@ -426,6 +483,7 @@ class StrategyViewModel extends ChangeNotifier {
     // ── Update P&L on open trades ──
     for (final t in _stepTrades) {
       if (t['status'] != 'OPEN') continue;
+      final isHedge = t['is_hedge'] == true;
       final tradeKey = '${t['option_type']}_${t['strike']}';
       final op = _optPrices(tradeKey);
       final isProxy = (t['symbol'] as String).contains('proxy');
@@ -441,6 +499,15 @@ class StrategyViewModel extends ChangeNotifier {
         lo = (sc['low'] as num?)?.toDouble() ?? 0.0;
       }
       final entry = (t['entry_price'] as num).toDouble();
+
+      // Hedge trades: BUY P&L, no TP/SL
+      if (isHedge) {
+        t['current_price'] = curPrice;
+        t['pnl'] = curPrice > 0 ? (((curPrice - entry) / entry * 100 * 100).round() / 100.0) : 0.0;
+        t['pnl_total'] = ((curPrice - entry) * (t['qty'] as int) * 100).round() / 100.0;
+        continue;
+      }
+
       final tp = (t['tp_price'] as num).toDouble();
       var sl = (t['sl_price'] as num).toDouble();
 
@@ -581,8 +648,16 @@ class StrategyViewModel extends ChangeNotifier {
     final curPrice = (t['current_price'] as num).toDouble();
     final entry = (t['entry_price'] as num).toDouble();
     t['exit_price'] = curPrice;
-    t['pnl'] = curPrice > 0 ? (((entry - curPrice) / entry * 100 * 100).round() / 100.0) : 0.0;
-    t['pnl_total'] = ((entry - curPrice) * (t['qty'] as int) * 100).round() / 100.0;
+    final isHedge = t['is_hedge'] == true;
+    if (isHedge) {
+      // BUY P&L: (current - entry)
+      t['pnl'] = curPrice > 0 ? (((curPrice - entry) / entry * 100 * 100).round() / 100.0) : 0.0;
+      t['pnl_total'] = ((curPrice - entry) * (t['qty'] as int) * 100).round() / 100.0;
+    } else {
+      // SELL P&L: (entry - current)
+      t['pnl'] = curPrice > 0 ? (((entry - curPrice) / entry * 100 * 100).round() / 100.0) : 0.0;
+      t['pnl_total'] = ((entry - curPrice) * (t['qty'] as int) * 100).round() / 100.0;
+    }
     t['status'] = 'CLOSED';
     t['exit_reason'] = 'MANUAL';
     // Recompute total P&L

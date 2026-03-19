@@ -1157,38 +1157,45 @@ class _StrategyViewState extends State<StrategyView> {
                     final curPrice = (t['current_price'] as num?)?.toDouble() ?? 0.0;
                     final tpPrice = (t['tp_price'] as num?)?.toDouble() ?? 0.0;
                     final slPrice = (t['sl_price'] as num?)?.toDouble() ?? 0.0;
+                    final isHedge = t['is_hedge'] == true;
                     final pnlColor = pnl > 0
                         ? const Color(0xFF00C897)
                         : (pnl < 0 ? Colors.redAccent : Colors.white54);
                     final isOpen = t['status'] == 'OPEN';
-                    final actionColor = (t['action'] as String).contains('CE')
-                        ? Colors.redAccent
-                        : const Color(0xFF00C897);
+                    final actionColor = isHedge
+                        ? Colors.amber
+                        : (t['action'] as String).contains('CE')
+                            ? Colors.redAccent
+                            : const Color(0xFF00C897);
                     final qty = (t['qty'] as num?)?.toInt() ?? 1;
                     final lotsVal = (t['lots'] as num?)?.toInt() ?? 1;
-                    return DataRow(cells: [
+                    return DataRow(
+                      color: isHedge ? WidgetStateProperty.all(Colors.amber.withOpacity(0.05)) : null,
+                      cells: [
                       DataCell(Text(t['action'] ?? '', style: TextStyle(color: actionColor, fontSize: 11, fontWeight: FontWeight.bold))),
                       DataCell(Text('${qty}(${lotsVal}L)', style: const TextStyle(color: Colors.white70, fontSize: 11))),
                       DataCell(Text('₹${entryPrice.toStringAsFixed(1)}', style: const TextStyle(color: Colors.white70, fontSize: 11))),
                       DataCell(Text('₹${curPrice.toStringAsFixed(1)}', style: TextStyle(color: pnlColor, fontSize: 11))),
-                      DataCell(Text('₹${tpPrice.toStringAsFixed(1)}', style: const TextStyle(color: Color(0xFF00C897), fontSize: 11))),
-                      DataCell(Text('₹${slPrice.toStringAsFixed(1)}', style: const TextStyle(color: Colors.redAccent, fontSize: 11))),
+                      DataCell(Text(isHedge ? '—' : '₹${tpPrice.toStringAsFixed(1)}', style: const TextStyle(color: Color(0xFF00C897), fontSize: 11))),
+                      DataCell(Text(isHedge ? '—' : '₹${slPrice.toStringAsFixed(1)}', style: const TextStyle(color: Colors.redAccent, fontSize: 11))),
                       DataCell(Text(margin > 0 ? '₹${margin.toStringAsFixed(0)}' : '—', style: const TextStyle(color: Colors.amber, fontSize: 11))),
                       DataCell(Text('${pnl >= 0 ? "+" : ""}${pnl.toStringAsFixed(1)}%', style: TextStyle(color: pnlColor, fontSize: 11, fontWeight: FontWeight.w600))),
                       DataCell(Text('${pnlTotal >= 0 ? "+" : ""}₹${pnlTotal.toStringAsFixed(0)}', style: TextStyle(color: pnlColor, fontSize: 11, fontWeight: FontWeight.bold))),
                       DataCell(isOpen
-                        ? InkWell(
-                            onTap: () => vm.closeTrade(idx),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: Colors.redAccent.withOpacity(0.15),
-                                borderRadius: BorderRadius.circular(3),
-                                border: Border.all(color: Colors.redAccent.withOpacity(0.4)),
-                              ),
-                              child: const Text('✕ Close', style: TextStyle(color: Colors.redAccent, fontSize: 10, fontWeight: FontWeight.bold)),
-                            ),
-                          )
+                        ? (isHedge
+                            ? const Text('HEDGE', style: TextStyle(color: Colors.amber, fontSize: 10, fontWeight: FontWeight.bold))
+                            : InkWell(
+                                onTap: () => vm.closeTrade(idx),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: Colors.redAccent.withOpacity(0.15),
+                                    borderRadius: BorderRadius.circular(3),
+                                    border: Border.all(color: Colors.redAccent.withOpacity(0.4)),
+                                  ),
+                                  child: const Text('✕ Close', style: TextStyle(color: Colors.redAccent, fontSize: 10, fontWeight: FontWeight.bold)),
+                                ),
+                              ))
                         : Text('CLOSED', style: const TextStyle(color: Colors.white54, fontSize: 11))),
                       DataCell(Text(
                         t['exit_reason'] != null

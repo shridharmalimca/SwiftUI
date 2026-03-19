@@ -87,6 +87,9 @@ class LevelsModel {
   final double ceLtp;
   final double peLtp;
   final int lotSize;
+  // Hedge strike info (far OTM for margin benefit)
+  final Map<String, dynamic>? hedgeCe;
+  final Map<String, dynamic>? hedgePe;
 
   const LevelsModel({
     required this.symbol,
@@ -102,6 +105,8 @@ class LevelsModel {
     this.ceLtp = 0,
     this.peLtp = 0,
     this.lotSize = 1,
+    this.hedgeCe,
+    this.hedgePe,
   });
 
   factory LevelsModel.fromJson(Map<String, dynamic> j) => LevelsModel(
@@ -120,6 +125,8 @@ class LevelsModel {
         ceLtp:    (j['ce_ltp'] as num?)?.toDouble() ?? 0,
         peLtp:    (j['pe_ltp'] as num?)?.toDouble() ?? 0,
         lotSize:  (j['lot_size'] as num?)?.toInt() ?? 1,
+        hedgeCe:  j['hedge_ce'] as Map<String, dynamic>?,
+        hedgePe:  j['hedge_pe'] as Map<String, dynamic>?,
       );
 }
 

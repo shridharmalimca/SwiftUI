@@ -86,6 +86,7 @@ class LevelsModel {
   final int peToken;
   final double ceLtp;
   final double peLtp;
+  final int lotSize;
 
   const LevelsModel({
     required this.symbol,
@@ -100,6 +101,7 @@ class LevelsModel {
     this.peToken = 0,
     this.ceLtp = 0,
     this.peLtp = 0,
+    this.lotSize = 1,
   });
 
   factory LevelsModel.fromJson(Map<String, dynamic> j) => LevelsModel(
@@ -117,6 +119,7 @@ class LevelsModel {
         peToken:  (j['pe_token'] as num?)?.toInt() ?? 0,
         ceLtp:    (j['ce_ltp'] as num?)?.toDouble() ?? 0,
         peLtp:    (j['pe_ltp'] as num?)?.toDouble() ?? 0,
+        lotSize:  (j['lot_size'] as num?)?.toInt() ?? 1,
       );
 }
 

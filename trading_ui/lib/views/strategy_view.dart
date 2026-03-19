@@ -174,7 +174,7 @@ class _StrategyViewState extends State<StrategyView> {
               _actionBtn('Stop Live', Icons.stop, Colors.red.shade700, vm.stopLive)
             else
               _actionBtn('Go Live', Icons.stream, const Color(0xFF00C897),
-                  () { final t = context.read<TradeViewModel>(); vm.setSymbol(_symbolCtrl.text.trim()); vm.clearDate(); vm.startLive(tpPct: t.tpPct, slPct: t.slPct); }),
+                  () { final t = context.read<TradeViewModel>(); vm.setSymbol(_symbolCtrl.text.trim()); vm.clearDate(); vm.startLive(tpPct: t.tpPct, slPct: t.slPct, lots: t.lots); }),
           ],
         ),
       );
@@ -1136,6 +1136,7 @@ class _StrategyViewState extends State<StrategyView> {
                   headingTextStyle: const TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.w600),
                   columns: const [
                     DataColumn(label: Text('Action')),
+                    DataColumn(label: Text('Qty')),
                     DataColumn(label: Text('Entry')),
                     DataColumn(label: Text('Current')),
                     DataColumn(label: Text('TP')),
@@ -1163,8 +1164,11 @@ class _StrategyViewState extends State<StrategyView> {
                     final actionColor = (t['action'] as String).contains('CE')
                         ? Colors.redAccent
                         : const Color(0xFF00C897);
+                    final qty = (t['qty'] as num?)?.toInt() ?? 1;
+                    final lotsVal = (t['lots'] as num?)?.toInt() ?? 1;
                     return DataRow(cells: [
                       DataCell(Text(t['action'] ?? '', style: TextStyle(color: actionColor, fontSize: 11, fontWeight: FontWeight.bold))),
+                      DataCell(Text('${qty}(${lotsVal}L)', style: const TextStyle(color: Colors.white70, fontSize: 11))),
                       DataCell(Text('₹${entryPrice.toStringAsFixed(1)}', style: const TextStyle(color: Colors.white70, fontSize: 11))),
                       DataCell(Text('₹${curPrice.toStringAsFixed(1)}', style: TextStyle(color: pnlColor, fontSize: 11))),
                       DataCell(Text('₹${tpPrice.toStringAsFixed(1)}', style: const TextStyle(color: Color(0xFF00C897), fontSize: 11))),

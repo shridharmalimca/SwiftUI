@@ -38,6 +38,8 @@ class StrategyViewModel extends ChangeNotifier {
   double _stepMargin    = 0;
   double _liveTpPct     = 20;
   double _liveSlPct     = 20;
+  int    _liveLots      = 1;
+  int    _liveLotSize   = 1;
 
   StreamSubscription?  _candleSub;
   StreamSubscription?  _ltpSub;
@@ -66,6 +68,7 @@ class StrategyViewModel extends ChangeNotifier {
   String get stepExpiry    => _stepExpiry;
   double get stepMargin    => _stepMargin;
   int    get stepOtmLevel  => _stepOtmLevel;
+  int    get liveLotSize   => _liveLotSize;
 
   /// Current step's dynamic CE/PE strikes (from candle data)
   int get stepStrikeCe => _stepperActive && _stepIndex >= 0 && _stepIndex < _stepCandles.length
@@ -165,9 +168,10 @@ class StrategyViewModel extends ChangeNotifier {
   double get livePeLtp => (_liveStrikeInfo['pe_ltp'] as num?)?.toDouble() ?? 0;
   String get liveExpiry => _liveStrikeInfo['expiry']?.toString() ?? '';
 
-  void startLive({double tpPct = 20, double slPct = 20}) {
+  void startLive({double tpPct = 20, double slPct = 20, int lots = 1}) {
     _liveTpPct = tpPct;
     _liveSlPct = slPct;
+    _liveLots = lots;
     _cancelSubs();
     _candles.clear();
     _liveTicksStarted = false;
@@ -179,6 +183,7 @@ class StrategyViewModel extends ChangeNotifier {
 
     _levelsSub = _ws.levelsStream.listen((lv) {
       _levels = lv;
+      _liveLotSize = lv.lotSize > 0 ? lv.lotSize : 1;
       // Populate strike info from WS init event (no HTTP calls needed)
       _liveStrikeInfo = {
         'ce_strike': lv.ceStrike,
@@ -259,8 +264,8 @@ class StrategyViewModel extends ChangeNotifier {
       'exit_price': null,
       'tp_price': (entryPrice * (1 - _liveTpPct / 100) * 100).round() / 100.0,
       'sl_price': (entryPrice * (1 + _liveSlPct / 100) * 100).round() / 100.0,
-      'qty': 1,
-      'lots': 1,
+      'qty': _liveLots * _liveLotSize,
+      'lots': _liveLots,
       'pnl': 0.0,
       'pnl_total': 0.0,
       'max_profit_pct': 0.0,

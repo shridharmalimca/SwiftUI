@@ -296,7 +296,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  const cols = ['Time', 'Close', 'Buy%', 'Sell%', 'Vol', 'Flow', 'Level', 'OI Activity', 'Trend', 'Zone', 'Signal', 'L.Signal', 'Final', 'Action', 'Reason'];
+  const cols = ['Time', 'Close', 'Buy%', 'Sell%', 'Vol', 'Flow', 'Level', 'OI Activity', 'Trend', 'Zone', 'Signal', 'L.Signal', 'Pr', 'Vo', 'Fl', 'Tr', 'Zn', 'St', 'Fp', 'LB', 'OI', 'LS', 'Final', 'Action', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -519,9 +519,12 @@ class _StrategyViewState extends State<StrategyView> {
               _cell(cells[9], 100,  header: header),   // Zone
               _cell(cells[10], 60,  header: header),   // Signal
               _cell(cells[11], 140, header: header),   // L.Signal
-              _cell(cells[12], 110, header: header),   // Final
-              _cell(cells[13], 80,  header: header),   // Action
-              SizedBox(width: 200, child: Text(cells[14],
+              // Score breakdown columns (Pr Vo Fl Tr Zn St Fp LB OI LS)
+              for (int k = 12; k <= 21; k++)
+                _cell(cells[k], 28, header: header),
+              _cell(cells[22], 110, header: header),   // Final
+              _cell(cells[23], 80,  header: header),   // Action
+              SizedBox(width: 200, child: Text(cells[24],
                   style: TextStyle(
                       color: header ? Colors.white70 : Colors.white54,
                       fontSize: header ? 11 : 12,
@@ -599,6 +602,8 @@ class _StrategyViewState extends State<StrategyView> {
             SizedBox(width: 60, child: Text(c.signal,
                 style: TextStyle(color: sigColor, fontSize: 12, fontWeight: FontWeight.bold))),
             _cell(c.levelSignal,                 140, color: lsColor, bold: c.levelSignal.isNotEmpty),
+            // Score breakdown columns (raw pts: +ve = sell, -ve = buy)
+            ..._scoreBdCells(c.scoreBd),
             _strongSignalBadge(c.strongSignal, c.strongScore, 110),
             _tradeActionBadge(c.tradeAction, 80),
             SizedBox(width: 200, child: Text(c.reason,
@@ -649,6 +654,26 @@ class _StrategyViewState extends State<StrategyView> {
             overflow: TextOverflow.ellipsis),
       ),
     );
+  }
+
+  /// Build 10 compact score breakdown cells (Pr Vo Fl Tr Zn St Fp LB OI LS)
+  List<Widget> _scoreBdCells(Map<String, int> bd) {
+    const keys = ['pressure', 'volume', 'flow', 'trend', 'zone', 'strat', 'flip', 'lvl_brk', 'oi', 'lvl_sig'];
+    return keys.map((k) {
+      final v = bd[k] ?? 0;
+      final color = v > 0
+          ? const Color(0xFFFF5252)   // sell bias = red
+          : v < 0
+              ? const Color(0xFF00C897) // buy bias = green
+              : Colors.white12;
+      final txt = v == 0 ? '·' : (v > 0 ? '+$v' : '$v');
+      return SizedBox(
+        width: 28,
+        child: Text(txt,
+            style: TextStyle(color: color, fontSize: 9, fontWeight: v != 0 ? FontWeight.bold : FontWeight.normal),
+            textAlign: TextAlign.center),
+      );
+    }).toList();
   }
 
   Widget _tradeActionBadge(String action, double width) {

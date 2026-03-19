@@ -1186,7 +1186,7 @@ def _price_flow(c: dict, prev_candles: list) -> str:
 
 def _strong_signal(c: dict, prev: dict = None, lv = None) -> tuple:
     """Combine all factors into a 0-100 score and final signal label.
-    Returns (score, label) e.g. (85, "STRONG SELL 85")."""
+    Returns (score, label, breakdown) where breakdown is a dict of raw pts per factor."""
     buy_pts = 0
     sell_pts = 0
     bp = c.get("buy_pressure", 50)
@@ -1201,75 +1201,95 @@ def _strong_signal(c: dict, prev: dict = None, lv = None) -> tuple:
     high = c.get("high", 0)
     low = c.get("low", 0)
 
+    # Track per-factor contributions: positive = sell bias, negative = buy bias
+    bd = {}  # breakdown
+
     # 1. Buy/Sell pressure (max 30)
-    if bp >= 70: buy_pts += 20
-    elif bp >= 50: buy_pts += 10
-    if sp >= 70: sell_pts += 20
-    elif sp >= 50: sell_pts += 10
-    if bp <= 30: sell_pts += 10  # weak buyers confirm sell
-    if sp <= 30: buy_pts += 10  # weak sellers confirm buy
+    b1, s1 = 0, 0
+    if bp >= 70: b1 += 20
+    elif bp >= 50: b1 += 10
+    if sp >= 70: s1 += 20
+    elif sp >= 50: s1 += 10
+    if bp <= 30: s1 += 10
+    if sp <= 30: b1 += 10
+    buy_pts += b1; sell_pts += s1
+    bd["pressure"] = s1 - b1  # +ve = sell, -ve = buy
 
     # 2. Volume side + strength (max 20)
+    b2, s2 = 0, 0
     if "▲▲" in vol_sig:
-        if "BUY" in vol_sig: buy_pts += 20
-        elif "SELL" in vol_sig: sell_pts += 20
+        if "BUY" in vol_sig: b2 += 20
+        elif "SELL" in vol_sig: s2 += 20
     elif "▲" in vol_sig:
-        if "BUY" in vol_sig: buy_pts += 15
-        elif "SELL" in vol_sig: sell_pts += 15
+        if "BUY" in vol_sig: b2 += 15
+        elif "SELL" in vol_sig: s2 += 15
     elif "LOW" in vol_sig:
-        pass  # no points — low conviction
+        pass
     else:
-        if "BUY" in vol_sig: buy_pts += 5
-        elif "SELL" in vol_sig: sell_pts += 5
+        if "BUY" in vol_sig: b2 += 5
+        elif "SELL" in vol_sig: s2 += 5
+    buy_pts += b2; sell_pts += s2
+    bd["volume"] = s2 - b2
 
     # 3. Flow (max 15)
-    if "CONT ↑" in flow: buy_pts += 15
-    elif "CONT ↓" in flow: sell_pts += 15
-    elif "REV ↑" in flow: buy_pts += 15
-    elif "REV ↓" in flow: sell_pts += 15
-    elif "PULL ↑" in flow: buy_pts -= 5  # pullback against sell
-    elif "PULL ↓" in flow: sell_pts -= 5
+    b3, s3 = 0, 0
+    if "CONT ↑" in flow: b3 += 15
+    elif "CONT ↓" in flow: s3 += 15
+    elif "REV ↑" in flow: b3 += 15
+    elif "REV ↓" in flow: s3 += 15
+    elif "PULL ↑" in flow: b3 -= 5
+    elif "PULL ↓" in flow: s3 -= 5
     elif "INSIDE" in flow:
-        pass  # neutral
+        pass
+    buy_pts += b3; sell_pts += s3
+    bd["flow"] = s3 - b3
 
     # 4. Trend (max 10)
-    if trend == "UP": buy_pts += 10
-    elif trend == "DOWN": sell_pts += 10
+    b4, s4 = 0, 0
+    if trend == "UP": b4 += 10
+    elif trend == "DOWN": s4 += 10
+    buy_pts += b4; sell_pts += s4
+    bd["trend"] = s4 - b4
 
     # 5. Zone position (max 15)
+    b5, s5 = 0, 0
     sell_zones = {"BELOW_S7", "S7_S6", "S6_S5", "S5_S4", "S4_S3"}
     buy_zones = {"ABOVE_H7", "H6_H7", "H5_H6", "H4_H5", "H3_H4"}
-    if zone in sell_zones: sell_pts += 15
-    elif zone in buy_zones: buy_pts += 15
+    if zone in sell_zones: s5 += 15
+    elif zone in buy_zones: b5 += 15
     elif zone == "CENTRAL":
-        buy_pts += 3
-        sell_pts += 3
+        b5 += 3; s5 += 3
+    buy_pts += b5; sell_pts += s5
+    bd["zone"] = s5 - b5
 
     # 6. Strategy type (max 10)
+    b6, s6 = 0, 0
     if strat == "BREAKOUT":
-        if sig == "BUY": buy_pts += 10
-        elif sig == "SELL": sell_pts += 10
+        if sig == "BUY": b6 += 10
+        elif sig == "SELL": s6 += 10
     elif strat == "REVERSAL":
-        if sig == "BUY": buy_pts += 5
-        elif sig == "SELL": sell_pts += 5
+        if sig == "BUY": b6 += 5
+        elif sig == "SELL": s6 += 5
+    buy_pts += b6; sell_pts += s6
+    bd["strat"] = s6 - b6
 
     # 7. S/R flip detection (max 15)
+    b7, s7 = 0, 0
     if prev and lv:
         prev_close = prev.get("close", 0)
-        # S3 flip: prev was above S3, now below, candle retests S3 from below
         if prev_close < lv.s3 and high >= lv.s3 * 0.999 and close < lv.s3:
-            sell_pts += 15  # S3 acting as resistance
-        # H3 flip: prev was above H3, now price retests from above
+            s7 += 15
         if prev_close > lv.h3 and low <= lv.h3 * 1.001 and close > lv.h3:
-            buy_pts += 15  # H3 acting as support
-        # S4 flip
+            b7 += 15
         if prev_close < lv.s4 and high >= lv.s4 * 0.999 and close < lv.s4:
-            sell_pts += 10
-        # H4 flip
+            s7 += 10
         if prev_close > lv.h4 and low <= lv.h4 * 1.001 and close > lv.h4:
-            buy_pts += 10
+            b7 += 10
+    buy_pts += b7; sell_pts += s7
+    bd["flip"] = s7 - b7
 
     # 8. Level break quality (max 15)
+    b8, s8 = 0, 0
     if lv:
         close_to_level = False
         for lvl in [lv.s3, lv.s4, lv.h3, lv.h4]:
@@ -1277,42 +1297,47 @@ def _strong_signal(c: dict, prev: dict = None, lv = None) -> tuple:
                 close_to_level = True
                 break
         if close_to_level:
-            # Close very near level — weak break
-            if sig == "BUY": buy_pts -= 5
-            elif sig == "SELL": sell_pts -= 5
-        # Multi-level break bonus
+            if sig == "BUY": b8 -= 5
+            elif sig == "SELL": s8 -= 5
         if close < lv.s4:
-            sell_pts += 10  # broke through S3 AND S4
+            s8 += 10
         elif close > lv.h4:
-            buy_pts += 10
+            b8 += 10
+    buy_pts += b8; sell_pts += s8
+    bd["lvl_brk"] = s8 - b8
 
     # 9. OI activity (max 15)
+    b9, s9 = 0, 0
     oi_sig = c.get("oi_signal", "—")
     if "Long Build" in oi_sig:
-        buy_pts += 15   # fresh buying — bullish
+        b9 += 15
     elif "Short Cover" in oi_sig:
-        buy_pts += 10   # shorts exiting — mildly bullish
+        b9 += 10
     elif "Short Build" in oi_sig:
-        sell_pts += 15  # fresh selling — bearish
+        s9 += 15
     elif "Long Unwind" in oi_sig:
-        sell_pts += 10  # longs exiting — mildly bearish
+        s9 += 10
+    buy_pts += b9; sell_pts += s9
+    bd["oi"] = s9 - b9
 
     # 10. Level Signal — L.Signal (max 15, only reliable types)
+    b10, s10 = 0, 0
     lvl_sig = c.get("level_signal", "")
     if lvl_sig:
-        if "False BO" in lvl_sig:          # false breakout → strong sell
-            sell_pts += 15
-        elif "False BD" in lvl_sig:        # false breakdown → strong buy
-            buy_pts += 15
-        elif "Rej Fail(SELL)" in lvl_sig:  # rejection failed → sell
-            sell_pts += 12
-        elif "Rej Fail(BUY)" in lvl_sig:   # rejection failed → buy
-            buy_pts += 12
-        elif "Sell Rej" in lvl_sig:        # rejected at resistance
-            sell_pts += 10
-        elif "Buy Rej" in lvl_sig:         # rejected at support
-            buy_pts += 10
-        # Breakout/Breakdown intentionally ignored — too unreliable
+        if "False BO" in lvl_sig:
+            s10 += 15
+        elif "False BD" in lvl_sig:
+            b10 += 15
+        elif "Rej Fail(SELL)" in lvl_sig:
+            s10 += 12
+        elif "Rej Fail(BUY)" in lvl_sig:
+            b10 += 12
+        elif "Sell Rej" in lvl_sig:
+            s10 += 10
+        elif "Buy Rej" in lvl_sig:
+            b10 += 10
+    buy_pts += b10; sell_pts += s10
+    bd["lvl_sig"] = s10 - b10
 
     # Normalize to 0-100 (keep 145 base — L.Signal is a bonus booster)
     max_possible = 145
@@ -1321,18 +1346,18 @@ def _strong_signal(c: dict, prev: dict = None, lv = None) -> tuple:
 
     if buy_score >= 60 and buy_score > sell_score:
         label = "STRONG BUY" if buy_score >= 80 else "BUY"
-        return buy_score, "%s %d" % (label, buy_score)
+        return buy_score, "%s %d" % (label, buy_score), bd
     elif sell_score >= 60 and sell_score > buy_score:
         label = "STRONG SELL" if sell_score >= 80 else "SELL"
-        return sell_score, "%s %d" % (label, sell_score)
+        return sell_score, "%s %d" % (label, sell_score), bd
     else:
         score = max(buy_score, sell_score)
         if buy_score > sell_score + 5:
-            return score, "WEAK BUY %d" % score
+            return score, "WEAK BUY %d" % score, bd
         elif sell_score > buy_score + 5:
-            return score, "WEAK SELL %d" % score
+            return score, "WEAK SELL %d" % score, bd
         else:
-            return score, "WEAK — %d" % score
+            return score, "WEAK — %d" % score, bd
 
 
 def _trade_action(candle: dict) -> str:
@@ -1750,9 +1775,10 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
         # Compute strong signal (needs all fields including trend + OI)
         for i, c in enumerate(candles):
             prev_c = candles[i - 1] if i > 0 else None
-            score, label = _strong_signal(c, prev=prev_c, lv=lv)
+            score, label, bd = _strong_signal(c, prev=prev_c, lv=lv)
             c["strong_score"] = score
             c["strong_signal"] = label
+            c["score_bd"] = bd
             c["trade_action"] = _trade_action(c)
 
         return {"symbol": sym, "interval": interval, "date": date_str, "candles": candles, "levels": lv.as_dict()}
@@ -2566,9 +2592,10 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                         elif ws_cur_bull and cl_ws > ws_prev_body_top and (ws_wick_lower or (ws_was_falling and ws_bp <= 30)):
                             enriched["level_signal"] = "🟢 Buy Rej %s" % ws_cur_below[0]
             # Strong signal + trade action
-            score, label = _strong_signal(enriched, prev=prev_enriched, lv=lv)
+            score, label, bd = _strong_signal(enriched, prev=prev_enriched, lv=lv)
             enriched["strong_score"] = score
             enriched["strong_signal"] = label
+            enriched["score_bd"] = bd
             enriched["trade_action"] = _trade_action(enriched)
             return enriched
 

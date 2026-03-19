@@ -1559,11 +1559,12 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
                 is_mid = nearest_name.startswith("Mid ")
 
                 if broken:
-                    # S/R flip: was support (approached from above), now broken below → flip to resistance
+                    # S/R flip: was support (above), broken below → now resistance (Flip-R)
+                    #           was resistance (below), broken above → now support (Flip-S)
                     if side_before == "above" and cl < all_level_pts[[x[0] for x in all_level_pts].index(nearest_name)][1]:
-                        tag = "%s Flip-S" % nearest_name if is_mid else "%s Flip-S" % nearest_name
+                        tag = "%s Flip-R" % nearest_name
                     else:
-                        tag = "%s Flip-R" % nearest_name if is_mid else "%s Flip-R" % nearest_name
+                        tag = "%s Flip-S" % nearest_name
                 elif tc == 1:
                     tag = "%s Fresh" % nearest_name
                 elif tc <= 3:
@@ -2413,9 +2414,9 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                         side_b = lhi.get("side_before")
                         lv_val_n = dict(ws_all_pts).get(nearest_n, 0)
                         if side_b == "above" and cl_ws < lv_val_n:
-                            enriched["level_tag"] = "%s Flip-S" % nearest_n
-                        else:
                             enriched["level_tag"] = "%s Flip-R" % nearest_n
+                        else:
+                            enriched["level_tag"] = "%s Flip-S" % nearest_n
                     elif tc == 1:
                         enriched["level_tag"] = "%s Fresh" % nearest_n
                     elif tc <= 3:

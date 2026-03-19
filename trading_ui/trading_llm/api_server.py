@@ -2513,141 +2513,147 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
         if _hist_candles_to_send:
             print(f"[WS] Sent {len(_hist_candles_to_send)} historical candles")
 
-        from kiteconnect import KiteTicker
-        access_token = _state["access_token"]
-        kws = KiteTicker(_state["api_key"], access_token)
+        # ── Run KiteTicker in a subprocess to avoid Twisted reactor reuse issue ──
+        import subprocess as _sp, os as _os
         loop = asyncio.get_event_loop()
 
-        def _on_ticks(ws, ticks):
-            for tick in ticks:
-              try:
-                itok = tick["instrument_token"]
-                tick_price = tick.get("last_price", 0)
-                if not tick_price:
-                    continue
+        tokens_to_sub = [tok]
+        if opt_state["ce_token"] and opt_state["ce_token"] not in tokens_to_sub:
+            tokens_to_sub.append(opt_state["ce_token"])
+        if opt_state["pe_token"] and opt_state["pe_token"] not in tokens_to_sub:
+            tokens_to_sub.append(opt_state["pe_token"])
+        for pos in _positions:
+            if pos["status"] == "OPEN" and pos["token"] not in tokens_to_sub:
+                tokens_to_sub.append(pos["token"])
 
-                # ── Option tick → update tracked option LTPs ──
-                if itok == opt_state["ce_token"]:
-                    opt_state["ce_ltp"] = tick_price
-                if itok == opt_state["pe_token"]:
-                    opt_state["pe_ltp"] = tick_price
+        worker_path = _os.path.join(_os.path.dirname(__file__), "kws_worker.py")
+        token_str = ",".join(str(t) for t in tokens_to_sub)
+        kws_proc = _sp.Popen(
+            ["python3", worker_path, _state["api_key"], _state["access_token"], token_str],
+            stdin=_sp.PIPE, stdout=_sp.PIPE, stderr=_sp.DEVNULL,
+            text=True, bufsize=1)
+        print(f"[KWS] Started worker pid={kws_proc.pid} for {len(tokens_to_sub)} tokens", flush=True)
 
-                # ── Only process underlying token for candle building ──
-                if itok != tok:
-                    # Still send option price updates for position tracking
-                    for pos in _positions:
-                        if pos["status"] == "OPEN" and pos["token"] == itok:
-                            pos["current_price"] = tick_price
-                            pnl = pos["entry_price"] - tick_price
-                            pos["pnl"] = round(pnl, 2)
-                            pos["pnl_total"] = round(pnl * pos["qty"], 2)
-                            pnl_event = {
-                                "type": "position_update",
-                                "id": pos["id"],
-                                "current_price": tick_price,
-                                "pnl": pos["pnl"],
-                                "pnl_total": pos["pnl_total"],
-                            }
-                            asyncio.run_coroutine_threadsafe(
-                                websocket.send_text(json.dumps(pnl_event)), loop)
-                            if tick_price >= pos["sl_price"]:
-                                pos["exit_price"] = tick_price
-                                pos["status"] = "CLOSED"
-                                ts_now = datetime.datetime.now()
-                                pos["exit_time"] = ts_now.isoformat()
-                                pos["exit_reason"] = "SL"
-                                asyncio.run_coroutine_threadsafe(
-                                    websocket.send_text(json.dumps({"type": "position_closed", "position": pos})), loop)
-                            elif tick_price <= pos["tp_price"]:
-                                pos["exit_price"] = tick_price
-                                pos["status"] = "CLOSED"
-                                ts_now = datetime.datetime.now()
-                                pos["exit_time"] = ts_now.isoformat()
-                                pos["exit_reason"] = "TP"
-                                asyncio.run_coroutine_threadsafe(
-                                    websocket.send_text(json.dumps({"type": "position_closed", "position": pos})), loop)
-                    continue
+        _kws_stop = False
 
-                price = tick_price
-                ts = tick.get("timestamp") or datetime.datetime.now()
-                if isinstance(ts, str):
-                    ts = datetime.datetime.fromisoformat(ts)
-                vol_traded = tick.get("volume_traded", 0) or tick.get("volume", 0) or 0
-                tick_oi = tick.get("oi", 0) or 0
-
-                closed = on_tick(price, ts, vol_traded, tick_oi)
-
-                # LTP update with fully enriched forming candle + option LTPs
-                zone = camarilla.signal_from_price(lv, price)
-                cur_candle = state["current"]
-                enriched_live = None
-                if cur_candle:
-                    c_time = cur_candle["time"].strftime("%H:%M") if hasattr(cur_candle["time"], "strftime") else str(cur_candle["time"])
-                    live_dict = {**cur_candle, "time": c_time}
-                    try:
-                        enriched_live = _ws_enrich_full(live_dict, commit=False)
-                    except Exception:
-                        enriched_live = {**live_dict, "zone": zone, "signal": "", "strategy": "",
-                                         "reason": "", "trend": "—", "vol_signal": "—",
-                                         "buy_pressure": 50, "sell_pressure": 50, "flow": "—",
-                                         "level_tag": "", "level_signal": "", "oi_signal": "—",
-                                         "strong_score": 0, "strong_signal": "", "trade_action": ""}
-                ltp_event = {
-                    "type": "ltp", "ltp": price, "zone": zone,
-                    "time": ts.strftime("%H:%M:%S"),
-                    "current_candle": enriched_live,
-                    "ce_ltp": opt_state["ce_ltp"],
-                    "pe_ltp": opt_state["pe_ltp"],
-                }
+        async def _poll_ticks():
+            while not _kws_stop and kws_proc.poll() is None:
                 try:
-                    ltp_json = json.dumps(ltp_event, default=str)
+                    line = await loop.run_in_executor(None, kws_proc.stdout.readline)
                 except Exception:
-                    ltp_json = json.dumps({"type": "ltp", "ltp": price, "zone": zone, "time": ts.strftime("%H:%M:%S"),
-                                           "current_candle": None, "ce_ltp": opt_state["ce_ltp"], "pe_ltp": opt_state["pe_ltp"]})
-                asyncio.run_coroutine_threadsafe(websocket.send_text(ltp_json), loop)
+                    break
+                if not line:
+                    break
+                try:
+                    tick = json.loads(line)
+                except Exception:
+                    continue
 
-                if closed:
-                    c_time = closed["time"].strftime("%H:%M") if hasattr(closed["time"], "strftime") else str(closed["time"])
-                    candle = {**closed, "time": c_time}
-                    state["total_vol"] += candle.get("volume", 0)
-                    enriched = _ws_enrich_full(candle, commit=True)
-                    state["closed_candles"].append(enriched)
-                    candle_event = {"type": "candle_close", "candle": enriched}
-                    asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(candle_event, default=str)), loop)
-              except Exception as e:
-                import traceback
-                traceback.print_exc()
+                # Handle status messages from worker
+                if "status" in tick:
+                    print(f"[KWS] {tick}", flush=True)
+                    continue
+                if "error" in tick:
+                    print(f"[KWS] error: {tick['error']}", flush=True)
+                    continue
 
-        def _on_connect(ws, resp):
-            print(f"[KWS] Connected to Kite: {resp.get('peer', 'unknown') if isinstance(resp, dict) else resp}")
-            # Subscribe to underlying + CE/PE option tokens + any open position tokens
-            tokens_to_sub = [tok]
-            if opt_state["ce_token"] and opt_state["ce_token"] not in tokens_to_sub:
-                tokens_to_sub.append(opt_state["ce_token"])
-            if opt_state["pe_token"] and opt_state["pe_token"] not in tokens_to_sub:
-                tokens_to_sub.append(opt_state["pe_token"])
-            for pos in _positions:
-                if pos["status"] == "OPEN" and pos["token"] not in tokens_to_sub:
-                    tokens_to_sub.append(pos["token"])
-            print(f"[KWS] Subscribing to {len(tokens_to_sub)} tokens: {tokens_to_sub}")
-            ws.subscribe(tokens_to_sub)
-            ws.set_mode(ws.MODE_FULL, tokens_to_sub)
+                try:
+                    itok = tick["instrument_token"]
+                    tick_price = tick.get("last_price", 0)
+                    if not tick_price:
+                        continue
 
-        def _on_close(ws, code, reason):
-            print(f"[KWS] Connection closed: {code} - {reason}")
+                    # Option tick → update tracked option LTPs
+                    if itok == opt_state["ce_token"]:
+                        opt_state["ce_ltp"] = tick_price
+                    if itok == opt_state["pe_token"]:
+                        opt_state["pe_ltp"] = tick_price
 
-        def _on_error(ws, code, reason):
-            print(f"[KWS] Error: {code} - {reason}")
-            asyncio.run_coroutine_threadsafe(
-                websocket.send_text(json.dumps({"type": "error", "message": str(reason)})), loop)
+                    # Only process underlying token for candle building
+                    if itok != tok:
+                        for pos in _positions:
+                            if pos["status"] == "OPEN" and pos["token"] == itok:
+                                pos["current_price"] = tick_price
+                                pnl = pos["entry_price"] - tick_price
+                                pos["pnl"] = round(pnl, 2)
+                                pos["pnl_total"] = round(pnl * pos["qty"], 2)
+                                pnl_event = {
+                                    "type": "position_update",
+                                    "id": pos["id"],
+                                    "current_price": tick_price,
+                                    "pnl": pos["pnl"],
+                                    "pnl_total": pos["pnl_total"],
+                                }
+                                await websocket.send_text(json.dumps(pnl_event))
+                                if tick_price >= pos["sl_price"]:
+                                    pos["exit_price"] = tick_price
+                                    pos["status"] = "CLOSED"
+                                    ts_now = datetime.datetime.now()
+                                    pos["exit_time"] = ts_now.isoformat()
+                                    pos["exit_reason"] = "SL"
+                                    await websocket.send_text(json.dumps({"type": "position_closed", "position": pos}))
+                                elif tick_price <= pos["tp_price"]:
+                                    pos["exit_price"] = tick_price
+                                    pos["status"] = "CLOSED"
+                                    ts_now = datetime.datetime.now()
+                                    pos["exit_time"] = ts_now.isoformat()
+                                    pos["exit_reason"] = "TP"
+                                    await websocket.send_text(json.dumps({"type": "position_closed", "position": pos}))
+                        continue
 
-        kws.on_ticks   = _on_ticks
-        kws.on_connect = _on_connect
-        kws.on_close   = _on_close
-        kws.on_error   = _on_error
+                    price = tick_price
+                    ts_str = tick.get("timestamp")
+                    if ts_str:
+                        ts = datetime.datetime.fromisoformat(ts_str)
+                    else:
+                        ts = datetime.datetime.now()
+                    vol_traded = tick.get("volume_traded", 0) or tick.get("volume", 0) or 0
+                    tick_oi = tick.get("oi", 0) or 0
 
-        print(f"[KWS] Starting KiteTicker with api_key={_state['api_key'][:6]}... token={access_token[:10]}... tok={tok}")
-        kws.connect(threaded=True)
+                    closed = on_tick(price, ts, vol_traded, tick_oi)
+
+                    # LTP update with fully enriched forming candle + option LTPs
+                    zone = camarilla.signal_from_price(lv, price)
+                    cur_candle = state["current"]
+                    enriched_live = None
+                    if cur_candle:
+                        c_time = cur_candle["time"].strftime("%H:%M") if hasattr(cur_candle["time"], "strftime") else str(cur_candle["time"])
+                        live_dict = {**cur_candle, "time": c_time}
+                        try:
+                            enriched_live = _ws_enrich_full(live_dict, commit=False)
+                        except Exception:
+                            enriched_live = {**live_dict, "zone": zone, "signal": "", "strategy": "",
+                                             "reason": "", "trend": "—", "vol_signal": "—",
+                                             "buy_pressure": 50, "sell_pressure": 50, "flow": "—",
+                                             "level_tag": "", "level_signal": "", "oi_signal": "—",
+                                             "strong_score": 0, "strong_signal": "", "trade_action": ""}
+                    ltp_event = {
+                        "type": "ltp", "ltp": price, "zone": zone,
+                        "time": ts.strftime("%H:%M:%S"),
+                        "current_candle": enriched_live,
+                        "ce_ltp": opt_state["ce_ltp"],
+                        "pe_ltp": opt_state["pe_ltp"],
+                    }
+                    try:
+                        ltp_json = json.dumps(ltp_event, default=str)
+                    except Exception:
+                        ltp_json = json.dumps({"type": "ltp", "ltp": price, "zone": zone, "time": ts.strftime("%H:%M:%S"),
+                                               "current_candle": None, "ce_ltp": opt_state["ce_ltp"], "pe_ltp": opt_state["pe_ltp"]})
+                    await websocket.send_text(ltp_json)
+
+                    if closed:
+                        c_time = closed["time"].strftime("%H:%M") if hasattr(closed["time"], "strftime") else str(closed["time"])
+                        candle = {**closed, "time": c_time}
+                        state["total_vol"] += candle.get("volume", 0)
+                        enriched = _ws_enrich_full(candle, commit=True)
+                        state["closed_candles"].append(enriched)
+                        candle_event = {"type": "candle_close", "candle": enriched}
+                        await websocket.send_text(json.dumps(candle_event, default=str))
+                except Exception as e:
+                    import traceback
+                    traceback.print_exc()
+
+        tick_task = asyncio.ensure_future(_poll_ticks())
 
         # Keep WS alive until client disconnects
         while True:
@@ -2658,7 +2664,14 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             except WebSocketDisconnect:
                 break
 
-        kws.close()
+        _kws_stop = True
+        tick_task.cancel()
+        try:
+            kws_proc.stdin.write("STOP\n")
+            kws_proc.stdin.flush()
+            kws_proc.wait(timeout=3)
+        except Exception:
+            kws_proc.terminate()
 
     except WebSocketDisconnect:
         pass

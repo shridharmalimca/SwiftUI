@@ -41,6 +41,7 @@ class StrategyViewModel extends ChangeNotifier {
   int    _liveLots      = 1;
   int    _liveLotSize   = 1;
   int    _liveMinScore  = 50;
+  bool   _liveCloseOnOpp = false;
 
   StreamSubscription?  _candleSub;
   StreamSubscription?  _ltpSub;
@@ -180,11 +181,12 @@ class StrategyViewModel extends ChangeNotifier {
   double get livePeLtp => (_liveStrikeInfo['pe_ltp'] as num?)?.toDouble() ?? 0;
   String get liveExpiry => _liveStrikeInfo['expiry']?.toString() ?? '';
 
-  void startLive({double tpPct = 20, double slPct = 20, int lots = 1, int minScore = 50}) {
+  void startLive({double tpPct = 20, double slPct = 20, int lots = 1, int minScore = 50, bool closeOnOpposite = false}) {
     _liveTpPct = tpPct;
     _liveSlPct = slPct;
     _liveLots = lots;
     _liveMinScore = minScore;
+    _liveCloseOnOpp = closeOnOpposite;
     _cancelSubs();
     _candles.clear();
     _liveTicksStarted = false;
@@ -260,6 +262,24 @@ class StrategyViewModel extends ChangeNotifier {
     if (candle.strongScore < _liveMinScore) return;
 
     final wantType = action == 'SELL' ? 'CE' : 'PE';
+    final oppositeType = wantType == 'CE' ? 'PE' : 'CE';
+
+    // Close opposite trades if enabled
+    if (_liveCloseOnOpp) {
+      for (final t in _stepTrades) {
+        if (t['status'] == 'OPEN' && t['option_type'] == oppositeType && t['is_hedge'] != true) {
+          final entry = (t['entry_price'] as num).toDouble();
+          final cur = (t['current_price'] as num).toDouble();
+          t['exit_price'] = cur;
+          t['pnl'] = cur > 0 ? (((entry - cur) / entry * 100 * 100).round() / 100.0) : 0.0;
+          t['pnl_total'] = ((entry - cur) * (t['qty'] as int) * 100).round() / 100.0;
+          t['status'] = 'CLOSED';
+          t['exit_time'] = candle.time;
+          t['exit_reason'] = 'OPP SIGNAL';
+        }
+      }
+    }
+
     final hasSameOpen = _stepTrades.any(
       (t) => t['option_type'] == wantType &&
              (t['status'] == 'OPEN' || t['exit_time'] == candle.time));
@@ -482,7 +502,7 @@ class StrategyViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void stepNext({required double tpPct, required double slPct, required int lots, int minScore = 50}) {
+  void stepNext({required double tpPct, required double slPct, required int lots, int minScore = 50, bool closeOnOpposite = false}) {
     if (!_stepperActive || _stepIndex >= _stepCandles.length - 1) return;
     _stepIndex++;
 
@@ -584,6 +604,23 @@ class StrategyViewModel extends ChangeNotifier {
       if (wantType != null && candleScore < minScore) {
         // Skip this trade — score too low
       } else {
+
+      // Close opposite trades if enabled
+      if (closeOnOpposite && wantType != null) {
+        final oppositeType = wantType == 'CE' ? 'PE' : 'CE';
+        for (final t in _stepTrades) {
+          if (t['status'] == 'OPEN' && t['option_type'] == oppositeType && t['is_hedge'] != true) {
+            final entry = (t['entry_price'] as num).toDouble();
+            final cur = (t['current_price'] as num).toDouble();
+            t['exit_price'] = cur;
+            t['pnl'] = cur > 0 ? (((entry - cur) / entry * 100 * 100).round() / 100.0) : 0.0;
+            t['pnl_total'] = ((entry - cur) * (t['qty'] as int) * 100).round() / 100.0;
+            t['status'] = 'CLOSED';
+            t['exit_time'] = sc['time'];
+            t['exit_reason'] = 'OPP SIGNAL';
+          }
+        }
+      }
 
       // Don't open if same type already open or was closed this step
       final hasSameOpen = wantType != null && _stepTrades.any(

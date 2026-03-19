@@ -176,7 +176,7 @@ class _StrategyViewState extends State<StrategyView> {
               _actionBtn('Stop Live', Icons.stop, Colors.red.shade700, vm.stopLive)
             else
               _actionBtn('Go Live', Icons.stream, const Color(0xFF00C897),
-                  () { final t = context.read<TradeViewModel>(); vm.setSymbol(_symbolCtrl.text.trim()); vm.clearDate(); vm.startLive(tpPct: t.tpPct, slPct: t.slPct, lots: t.lots, minScore: t.minScore); }),
+                  () { final t = context.read<TradeViewModel>(); vm.setSymbol(_symbolCtrl.text.trim()); vm.clearDate(); vm.startLive(tpPct: t.tpPct, slPct: t.slPct, lots: t.lots, minScore: t.minScore, closeOnOpposite: t.closeOnOpposite); }),
           ],
         ),
       );
@@ -929,6 +929,18 @@ class _StrategyViewState extends State<StrategyView> {
             _tradeField('Min Score', _minScoreCtrl, 65,
                 (v) => tvm.setMinScore(int.tryParse(v) ?? 50)),
             const SizedBox(width: 10),
+            // Close on opposite signal
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              SizedBox(width: 16, height: 16, child: Checkbox(
+                value: tvm.closeOnOpposite,
+                onChanged: (v) => tvm.setCloseOnOpposite(v ?? false),
+                activeColor: const Color(0xFF387ADF),
+                side: const BorderSide(color: Colors.white38),
+              )),
+              const SizedBox(width: 4),
+              const Text('Close Opp', style: TextStyle(color: Colors.white54, fontSize: 10)),
+            ]),
+            const SizedBox(width: 10),
             // Dynamic info
             if (cfg != null)
               _tradeChip('Lot: ${cfg.lotSize}', Colors.white54),
@@ -1140,7 +1152,7 @@ class _StrategyViewState extends State<StrategyView> {
           // Next button
           InkWell(
             onTap: vm.stepIndex < vm.stepTotal - 1
-                ? () => vm.stepNext(tpPct: tvm.tpPct, slPct: tvm.slPct, lots: tvm.lots, minScore: tvm.minScore)
+                ? () => vm.stepNext(tpPct: tvm.tpPct, slPct: tvm.slPct, lots: tvm.lots, minScore: tvm.minScore, closeOnOpposite: tvm.closeOnOpposite)
                 : null,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),

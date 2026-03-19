@@ -17,6 +17,7 @@ class TradeViewModel extends ChangeNotifier {
   double _tpPct = 20.0;
   double _slPct = 20.0;
   int _minScore = 50;
+  bool _closeOnOpposite = false;
 
   // Strikes
   List<StrikeInfo> _ceStrikes = [];
@@ -46,6 +47,7 @@ class TradeViewModel extends ChangeNotifier {
   double get tpPct => _tpPct;
   double get slPct => _slPct;
   int get minScore => _minScore;
+  bool get closeOnOpposite => _closeOnOpposite;
   List<StrikeInfo> get ceStrikes => _ceStrikes;
   List<StrikeInfo> get peStrikes => _peStrikes;
   double get spot => _spot;
@@ -172,6 +174,11 @@ class TradeViewModel extends ChangeNotifier {
 
   void setMinScore(int score) {
     _minScore = score;
+    notifyListeners();
+  }
+
+  void setCloseOnOpposite(bool val) {
+    _closeOnOpposite = val;
     notifyListeners();
   }
 

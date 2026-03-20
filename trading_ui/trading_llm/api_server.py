@@ -437,8 +437,8 @@ def options_strikes(underlying: str, expiry: str, otm_count: int = 6):
 
 
 def _find_hedge_strike(kite, instruments, underlying: str, option_type: str,
-                       exp_date, spot: float, max_price: float = 4.0):
-    """Find a far OTM strike whose LTP is around max_price (₹3-4) for hedging.
+                       exp_date, spot: float, max_price: float = 10.0):
+    """Find a far OTM strike whose LTP is below max_price (≤₹10) for hedging.
 
     For CE hedge: look for strikes far above spot.
     For PE hedge: look for strikes far below spot.
@@ -462,25 +462,24 @@ def _find_hedge_strike(kite, instruments, underlying: str, option_type: str,
     if not candidates:
         return None
 
-    # Batch quote up to 10 candidates
-    batch = candidates[:10]
+    # Batch quote up to 15 candidates
+    batch = candidates[:15]
     tokens_q = [f"NFO:{c[1]['tradingsymbol']}" for c in batch]
     try:
         quotes = kite.quote(tokens_q)
     except Exception:
         return None
 
-    # Find the one closest to max_price
+    # Find cheapest option that is ₹1-max_price (prefer cheapest for least cost)
     best = None
-    best_diff = float("inf")
+    best_ltp = float("inf")
     for _, inst in batch:
         q = quotes.get(f"NFO:{inst['tradingsymbol']}", {})
         ltp = q.get("last_price", 0)
-        if ltp <= 0:
+        if ltp < 1 or ltp > max_price:
             continue
-        diff = abs(ltp - max_price)
-        if diff < best_diff:
-            best_diff = diff
+        if ltp < best_ltp:
+            best_ltp = ltp
             best = {
                 "strike": int(inst["strike"]),
                 "symbol": inst["tradingsymbol"],

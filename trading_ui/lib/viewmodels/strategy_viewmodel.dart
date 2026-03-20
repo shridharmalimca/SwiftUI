@@ -317,6 +317,15 @@ class StrategyViewModel extends ChangeNotifier {
     });
     _statusMsg = 'Live trade: SELL $strike $wantType @ ₹${entryPrice.toStringAsFixed(1)}';
 
+    // Fetch margin for the SELL trade
+    final sellSym = wantType == 'CE'
+        ? (_liveStrikeInfo['ce_symbol'] ?? '')
+        : (_liveStrikeInfo['pe_symbol'] ?? '');
+    final sellQty = _liveLots * _liveLotSize;
+    if (sellSym.isNotEmpty) {
+      _fetchMargin(sellSym, sellQty, entryPrice);
+    }
+
     // Place hedge BUY trade (far OTM for margin benefit, no TP/SL)
     final hedgeInfo = wantType == 'CE'
         ? _liveStrikeInfo['hedge_ce'] as Map<String, dynamic>?
@@ -691,9 +700,13 @@ class StrategyViewModel extends ChangeNotifier {
         price: price,
       );
       _stepMargin = (data['total'] as num?)?.toDouble() ?? 0;
-      // Update margin on last trade
-      if (_stepTrades.isNotEmpty) {
-        _stepTrades.last['margin'] = _stepMargin;
+      // Update margin on the matching SELL trade (not hedge)
+      for (int i = _stepTrades.length - 1; i >= 0; i--) {
+        final t = _stepTrades[i];
+        if (t['symbol'] == tradingsymbol && t['is_hedge'] != true) {
+          t['margin'] = _stepMargin;
+          break;
+        }
       }
       notifyListeners();
     } catch (_) {

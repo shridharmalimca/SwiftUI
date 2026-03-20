@@ -296,7 +296,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  const cols = ['Time', 'Close', 'Buy%', 'Sell%', 'Vol', 'Flow', 'Level', 'OI Activity', 'Trend', 'Zone', 'Signal', 'L.Signal', 'Final', 'Action', 'Reason'];
+  const cols = ['Time', 'Close', 'Buy%', 'Sell%', 'Pattern', 'Vol', 'Flow', 'Level', 'OI Activity', 'Trend', 'Zone', 'Signal', 'L.Signal', 'Final', 'Action', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -511,17 +511,18 @@ class _StrategyViewState extends State<StrategyView> {
               _cell(cells[1], 72,   header: header),   // Close
               _cell(cells[2], 58,   header: header),   // Buy%
               _cell(cells[3], 58,   header: header),   // Sell%
-              _cell(cells[4], 120,  header: header),   // Vol
-              _cell(cells[5], 140,  header: header),   // Flow
-              _cell(cells[6], 150,  header: header),   // Level
-              _cell(cells[7], 150,  header: header),   // OI Activity
-              _cell(cells[8], 65,   header: header),   // Trend
-              _cell(cells[9], 120,  header: header),   // Zone
-              _cell(cells[10], 80,  header: header),   // Signal
-              _cell(cells[11], 170, header: header),   // L.Signal
-              _cell(cells[12], 110, header: header),   // Final
-              _cell(cells[13], 80,  header: header),   // Action
-              SizedBox(width: 200, child: Text(cells[14],
+              _cell(cells[4], 150,  header: header),   // Pattern
+              _cell(cells[5], 120,  header: header),   // Vol
+              _cell(cells[6], 140,  header: header),   // Flow
+              _cell(cells[7], 150,  header: header),   // Level
+              _cell(cells[8], 150,  header: header),   // OI Activity
+              _cell(cells[9], 65,   header: header),   // Trend
+              _cell(cells[10], 120, header: header),   // Zone
+              _cell(cells[11], 80,  header: header),   // Signal
+              _cell(cells[12], 170, header: header),   // L.Signal
+              _cell(cells[13], 110, header: header),   // Final
+              _cell(cells[14], 80,  header: header),   // Action
+              SizedBox(width: 200, child: Text(cells[15],
                   style: TextStyle(
                       color: header ? Colors.white70 : Colors.white54,
                       fontSize: header ? 11 : 12,
@@ -589,6 +590,7 @@ class _StrategyViewState extends State<StrategyView> {
             _cell(c.close.toStringAsFixed(2),    72, bold: true),
             _bdCell('${c.buyPressure}%',         58, c.scoreBd, 'pressure', color: buyColor, bold: c.buyPressure >= 60),
             _cell('${c.sellPressure}%',          58, color: sellColor, bold: c.sellPressure >= 60),
+            _patternCell(c.candlePattern,        150),
             _bdCell(c.volSignal,                 120, c.scoreBd, 'volume', color: volColor),
             _bdCell(c.flow,                      140, c.scoreBd, 'flow', color: flowColor, bold: !c.flow.contains('—')),
             _bdCell2(c.levelTag,                 150, c.scoreBd, 'lvl_brk', 'flip', color: c.levelTag.contains('Fresh') ? const Color(0xFF00C897) : c.levelTag.contains('Flip') ? Colors.amber : c.levelTag.contains('Weak') ? const Color(0xFFFF5252) : Colors.white54, bold: c.levelTag.isNotEmpty),
@@ -728,6 +730,19 @@ class _StrategyViewState extends State<StrategyView> {
         TextSpan(text: signal, style: TextStyle(color: sigColor, fontSize: 12, fontWeight: FontWeight.bold)),
         TextSpan(text: ' ($v)', style: TextStyle(color: ptColor, fontSize: 9, fontWeight: FontWeight.bold)),
       ])),
+    );
+  }
+
+  // Candle pattern cell with color coding
+  Widget _patternCell(String pattern, double w) {
+    if (pattern.isEmpty) return SizedBox(width: w);
+    final isBull = pattern.contains('Bull') || pattern.contains('Hammer');
+    final color = isBull ? const Color(0xFF00C897) : const Color(0xFFFF5252);
+    return SizedBox(
+      width: w,
+      child: Text(pattern,
+          style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.bold),
+          overflow: TextOverflow.ellipsis),
     );
   }
 

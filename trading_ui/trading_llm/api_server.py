@@ -1115,6 +1115,76 @@ def _wick_analysis(c: dict, lv: camarilla.CamarillaLevels) -> str:
     return "; ".join(notes)
 
 
+def _candle_pattern(c: dict, prev: dict, lv: camarilla.CamarillaLevels) -> str:
+    """Detect candlestick patterns (engulfing, shooting star, hammer) near Camarilla levels.
+    Returns pattern label or empty string."""
+    if prev is None:
+        return ""
+    high  = c.get("high", 0)
+    low   = c.get("low", 0)
+    close = c.get("close", 0)
+    opn   = c.get("open", 0)
+    p_close = prev.get("close", 0)
+    p_opn   = prev.get("open", 0)
+    body = abs(close - opn)
+    rng  = high - low
+    if rng <= 0:
+        return ""
+    upper_wick = high - max(close, opn)
+    lower_wick = min(close, opn) - low
+    p_body_top = max(p_close, p_opn)
+    p_body_bot = min(p_close, p_opn)
+    cur_body_top = max(close, opn)
+    cur_body_bot = min(close, opn)
+
+    # Check if candle is near any Camarilla level (within 0.1% of close)
+    lvls = lv.as_dict()
+    threshold = close * 0.001 if close > 0 else 10
+    near_support = False
+    near_resist  = False
+    near_name    = ""
+    support_keys = {"S3", "S4", "S5", "S6", "S7", "PP"}
+    resist_keys  = {"H3", "H4", "H5", "H6", "H7"}
+    for k, v in lvls.items():
+        if not isinstance(v, (int, float)) or v <= 0:
+            continue
+        if abs(close - v) <= threshold or abs(low - v) <= threshold or abs(high - v) <= threshold:
+            kup = k.upper()
+            if kup in resist_keys or (kup.startswith("H") and kup[1:].isdigit()):
+                near_resist = True
+                near_name = k.upper()
+            elif kup in support_keys or (kup.startswith("S") and kup[1:].isdigit()):
+                near_support = True
+                near_name = k.upper()
+
+    if not near_support and not near_resist:
+        return ""
+
+    patterns = []
+
+    # Shooting Star: small body at bottom, long upper wick (≥2x body), near resistance
+    if near_resist and upper_wick >= body * 2 and lower_wick < body * 0.5 and body > 0:
+        patterns.append("🔴 Shooting Star %s" % near_name)
+
+    # Hammer: small body at top, long lower wick (≥2x body), near support
+    if near_support and lower_wick >= body * 2 and upper_wick < body * 0.5 and body > 0:
+        patterns.append("🟢 Hammer %s" % near_name)
+
+    # Bearish Engulfing: current bearish body fully engulfs previous bullish body, near resistance
+    if (near_resist and close < opn and p_close > p_opn
+            and cur_body_top >= p_body_top and cur_body_bot <= p_body_bot
+            and body > abs(p_close - p_opn) * 0.5):
+        patterns.append("🔴 Bear Engulf %s" % near_name)
+
+    # Bullish Engulfing: current bullish body fully engulfs previous bearish body, near support
+    if (near_support and close > opn and p_close < p_opn
+            and cur_body_top >= p_body_top and cur_body_bot <= p_body_bot
+            and body > abs(p_close - p_opn) * 0.5):
+        patterns.append("🟢 Bull Engulf %s" % near_name)
+
+    return patterns[0] if patterns else ""
+
+
 def _vol_signal(vol: int, avg_vol: float, is_bullish: bool) -> str:
     """Classify volume as buying/selling pressure with strength."""
     if avg_vol <= 0 or vol <= 0:
@@ -1478,11 +1548,15 @@ def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels,
         buy_pressure = 50
         sell_pressure = 50
 
+    # Candle pattern detection (engulfing, shooting star, hammer near levels)
+    prev_c = prev_candles[-1] if prev_candles else None
+    candle_pattern = _candle_pattern(c, prev_c, lv)
+
     trend = "—"
     return {**c, "zone": zone, "signal": sig, "strategy": strat,
             "reason": reason, "trend": trend, "vol_signal": vol_sig,
             "buy_pressure": buy_pressure, "sell_pressure": sell_pressure,
-            "flow": flow}
+            "flow": flow, "candle_pattern": candle_pattern}
 
 
 @app.get("/candles/{symbol}")

@@ -464,6 +464,7 @@ def _find_hedge_strike(kite, instruments, underlying: str, option_type: str,
                 candidates.append((dist, inst))
     candidates.sort(key=lambda x: x[0])  # nearest far-OTM first
     if not candidates:
+        print(f"[Hedge] No {option_type} candidates found for {base} spot={spot} gap={gap} (need {'>'+str(spot+gap*6) if option_type=='CE' else '<'+str(spot-gap*6)})", flush=True)
         return None
 
     # Batch quote up to 15 candidates
@@ -471,16 +472,17 @@ def _find_hedge_strike(kite, instruments, underlying: str, option_type: str,
     tokens_q = [f"NFO:{c[1]['tradingsymbol']}" for c in batch]
     try:
         quotes = kite.quote(tokens_q)
-    except Exception:
+    except Exception as e:
+        print(f"[Hedge] Quote fetch failed for {option_type}: {e}", flush=True)
         return None
 
-    # Find cheapest option that is ₹1-max_price (prefer cheapest for least cost)
+    # Find cheapest option ₹0.05-max_price (prefer cheapest for least cost)
     best = None
     best_ltp = float("inf")
     for _, inst in batch:
         q = quotes.get(f"NFO:{inst['tradingsymbol']}", {})
         ltp = q.get("last_price", 0)
-        if ltp < 1 or ltp > max_price:
+        if ltp < 0.05 or ltp > max_price:
             continue
         if ltp < best_ltp:
             best_ltp = ltp
@@ -490,6 +492,12 @@ def _find_hedge_strike(kite, instruments, underlying: str, option_type: str,
                 "token": inst["instrument_token"],
                 "ltp": ltp,
             }
+    if best is None:
+        prices = []
+        for _, inst in batch[:5]:
+            q = quotes.get(f"NFO:{inst['tradingsymbol']}", {})
+            prices.append(f"{inst['tradingsymbol']}=₹{q.get('last_price', 0)}")
+        print(f"[Hedge] No {option_type} in ₹0.05-{max_price} range. Top 5: {', '.join(prices)}", flush=True)
     return best
 
 
@@ -2456,8 +2464,12 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             hedge_pe = _find_hedge_strike(kite, instruments, symbol.upper(), "PE", exp_date, spot)
             if hedge_ce:
                 print(f"[WS] Hedge CE: {hedge_ce['strike']} @ ₹{hedge_ce['ltp']}", flush=True)
+            else:
+                print(f"[WS] Hedge CE: NOT FOUND (no suitable far OTM CE)", flush=True)
             if hedge_pe:
                 print(f"[WS] Hedge PE: {hedge_pe['strike']} @ ₹{hedge_pe['ltp']}", flush=True)
+            else:
+                print(f"[WS] Hedge PE: NOT FOUND (no suitable far OTM PE)", flush=True)
         except Exception as e:
             print(f"[WS] Could not find hedge strikes: {e}", flush=True)
 

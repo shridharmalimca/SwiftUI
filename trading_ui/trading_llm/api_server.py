@@ -81,6 +81,10 @@ _nfo_cache = {
 _trade_id_counter = 0
 _positions: list[dict] = []  # open + closed positions
 
+# ── Live-enriched candle cache (keyed by symbol_date) ─────────────────────────
+# Stores enriched candles from WS live sessions to ensure consistency on reload.
+_live_candle_cache: dict[str, list[dict]] = {}
+
 
 def _save_token(token: str):
     """Save token to shared location and local fallback."""
@@ -1487,6 +1491,36 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
     """Get candles for a symbol. Pass date=YYYY-MM-DD for historical, omit for today."""
     _require_auth()
     try:
+        # Check live-enriched cache first (ensures consistency with live session signals)
+        target_date = datetime.date.fromisoformat(date) if date else datetime.date.today()
+        date_str = target_date.strftime("%Y-%m-%d")
+        cache_key = f"{symbol.upper()}_{date_str}"
+        if cache_key in _live_candle_cache and _live_candle_cache[cache_key]:
+            cached = _live_candle_cache[cache_key]
+            # Still need levels for the response
+            kite = _kite()
+            if exchange.upper() == "NFO" and not any(c.isdigit() for c in symbol):
+                fut = get_near_month_futures(kite, symbol)
+                tok = fut["instrument_token"]
+            else:
+                from kite_data import get_instrument_token
+                tok = get_instrument_token(kite, symbol, exchange)
+            if date and target_date != datetime.date.today():
+                lookback = target_date - datetime.timedelta(days=7)
+                daily = kite.historical_data(tok, lookback.strftime("%Y-%m-%d"), date_str, "day")
+                prev_day = [d for d in daily if d["date"].date() < target_date]
+                if prev_day:
+                    pd = prev_day[-1]
+                    lv = camarilla.calculate(pd["high"], pd["low"], pd["close"])
+                else:
+                    prev = get_prev_day_ohlc(kite, tok)
+                    lv = camarilla.calculate(prev["high"], prev["low"], prev["close"])
+            else:
+                prev = get_prev_day_ohlc(kite, tok)
+                lv = camarilla.calculate(prev["high"], prev["low"], prev["close"])
+            return {"symbol": symbol.upper(), "interval": interval, "date": date_str,
+                    "candles": cached, "levels": lv.as_dict()}
+
         kite = _kite()
         if exchange.upper() == "NFO" and not any(c.isdigit() for c in symbol):
             fut  = get_near_month_futures(kite, symbol)
@@ -2591,6 +2625,16 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                         elif ws_cur_bull and cl_ws > ws_prev_body_top and (ws_wick_lower or (ws_was_falling and ws_bp <= 30)):
                             enriched["level_signal"] = "🟢 Buy Rej %s" % ws_cur_below[0]
             # Strong signal + trade action
+            # Compute trend from last 3 closes (same as historical path)
+            all_cl = state["closed_candles"]
+            if len(all_cl) >= 2:
+                cl3 = [all_cl[-2]["close"], all_cl[-1]["close"], enriched["close"]]
+                if cl3[2] > cl3[1] > cl3[0]:
+                    enriched["trend"] = "UP"
+                elif cl3[2] < cl3[1] < cl3[0]:
+                    enriched["trend"] = "DOWN"
+                else:
+                    enriched["trend"] = "FLAT"
             score, label, bd = _strong_signal(enriched, prev=prev_enriched, lv=lv)
             enriched["strong_score"] = score
             enriched["strong_signal"] = label
@@ -2606,6 +2650,10 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                 {"type": "candle_close", "candle": enriched}, default=str))
         if _hist_candles_to_send:
             print(f"[WS] Sent {len(_hist_candles_to_send)} historical candles")
+
+        # Store enriched candles in cache for consistency on reload
+        _cache_key = f"{symbol.upper()}_{datetime.date.today().strftime('%Y-%m-%d')}"
+        _live_candle_cache[_cache_key] = list(state["closed_candles"])
 
         # ── Run KiteTicker in a subprocess to avoid Twisted reactor reuse issue ──
         import subprocess as _sp, os as _os
@@ -2741,6 +2789,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                         state["total_vol"] += candle.get("volume", 0)
                         enriched = _ws_enrich_full(candle, commit=True)
                         state["closed_candles"].append(enriched)
+                        _live_candle_cache[_cache_key] = list(state["closed_candles"])
                         candle_event = {"type": "candle_close", "candle": enriched}
                         await websocket.send_text(json.dumps(candle_event, default=str))
                 except Exception as e:

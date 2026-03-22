@@ -1437,7 +1437,7 @@ def _ema_signal(close: float, ema1: float, ema2: float,
         return ""
     upper = max(ema1, ema2)
     lower = min(ema1, ema2)
-    close_thr = close * 0.0002   # 0.02% — close proximity
+    close_thr = close * 0.0006   # 0.06% — close proximity (~15 pts at 25k)
     short_p = min(ema1_period, ema2_period)
     long_p  = max(ema1_period, ema2_period)
     short_v = ema1 if ema1_period <= ema2_period else ema2

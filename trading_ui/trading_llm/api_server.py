@@ -42,11 +42,6 @@ import camarilla
 import config
 import signal_db
 from kite_data import get_kite_client, get_near_month_futures, get_prev_day_ohlc
-import indicators
-import historical_data
-import price_action
-import ollama_agent
-import fine_tune
 
 app = FastAPI(title="Trading LLM API", version="1.0.0")
 
@@ -267,34 +262,6 @@ def logout():
     _state["user_name"] = ""
     _clear_token()
     return {"status": "logged_out"}
-
-
-# ── Model Config ──────────────────────────────────────────────────────────────
-
-class ModelConfig(BaseModel):
-    ollama_host: str
-    ollama_model: str
-
-@app.get("/model/config")
-def get_model_config():
-    return {"ollama_host": config.OLLAMA_HOST, "ollama_model": config.OLLAMA_MODEL}
-
-
-@app.post("/model/config")
-def save_model_config(body: ModelConfig):
-    config.OLLAMA_HOST = body.ollama_host
-    config.OLLAMA_MODEL = body.ollama_model
-    cfg_path = os.path.join(os.path.dirname(__file__), "config.py")
-    lines = open(cfg_path).readlines()
-    with open(cfg_path, "w") as f:
-        for line in lines:
-            if line.split("=")[0].strip() == "OLLAMA_HOST":
-                f.write('OLLAMA_HOST = "%s"\n' % body.ollama_host)
-            elif line.split("=")[0].strip() == "OLLAMA_MODEL":
-                f.write('OLLAMA_MODEL = "%s"\n' % body.ollama_model)
-            else:
-                f.write(line)
-    return {"status": "saved"}
 
 
 # ── NFO Instrument Helpers ────────────────────────────────────────────────────
@@ -1153,6 +1120,15 @@ def _candle_pattern(c: dict, prev: dict, lv: camarilla.CamarillaLevels) -> str:
     near_name    = ""
     support_keys = {"S3", "S4", "S5", "S6", "S7", "PP"}
     resist_keys  = {"H3", "H4", "H5", "H6", "H7"}
+    # Drop PP from consideration if it overlaps a Camarilla level (0.15%)
+    pp_val = lvls.get("PP", 0)
+    if pp_val and pp_val > 0:
+        pp_tol = pp_val * 0.0015
+        cam_vals = [v for k, v in lvls.items()
+                    if k != "PP" and isinstance(v, (int, float)) and v > 0
+                    and k not in ("prev_high", "prev_low", "prev_close")]
+        if any(abs(pp_val - cv) <= pp_tol for cv in cam_vals):
+            support_keys = support_keys - {"PP"}
     for k, v in lvls.items():
         if not isinstance(v, (int, float)) or v <= 0:
             continue
@@ -1195,8 +1171,15 @@ def _candle_pattern(c: dict, prev: dict, lv: camarilla.CamarillaLevels) -> str:
 
 def _vol_signal(vol: int, avg_vol: float, is_bullish: bool) -> str:
     """Classify volume as buying/selling pressure with strength."""
-    if avg_vol <= 0 or vol <= 0:
+    if vol <= 0:
         return "—"
+    if avg_vol <= 0:
+        # avg not available — show raw volume
+        if vol >= 1_000_000:
+            return "%.1fM" % (vol / 1_000_000)
+        if vol >= 1_000:
+            return "%dK" % (vol // 1_000)
+        return str(vol)
     ratio = vol / avg_vol
     side = "BUY" if is_bullish else "SELL"
     if ratio >= 2.0:
@@ -1441,60 +1424,156 @@ def _strong_signal(c: dict, prev: dict = None, lv = None) -> tuple:
             return score, "WEAK — %d" % score, bd
 
 
+def _ema_signal(close: float, ema1: float, ema2: float,
+                ema1_period: int, ema2_period: int,
+                high: float = 0, low: float = 0) -> str:
+    """EMA band position signal.
+    Returns: Near EMA<short>, Near EMA<long>, In Band, Above Band, Below Band.
+    'Near' = close touches (0.02%), wick approaches (0.05%), or wick crosses
+    and bounces back (cross < 35% of candle range).
+    """
+    if ema1 <= 0 or ema2 <= 0 or close <= 0:
+        return ""
+    upper = max(ema1, ema2)
+    lower = min(ema1, ema2)
+    close_thr = close * 0.0002   # 0.02% — close proximity
+    wick_thr  = close * 0.0005   # 0.05% — wick approach (no cross)
+    short_p = min(ema1_period, ema2_period)
+    long_p  = max(ema1_period, ema2_period)
+    short_v = ema1 if ema1_period <= ema2_period else ema2
+    long_v  = ema1 if ema1_period > ema2_period else ema2
+
+    def _near(ema_val: float) -> bool:
+        # 1) Close proximity
+        if abs(close - ema_val) <= close_thr:
+            return True
+        if high <= 0 or low <= 0:
+            return False
+        rng = high - low
+        if rng <= 0:
+            return False
+        if close > ema_val:
+            # Wick approach from above: low approached EMA without crossing
+            if low >= ema_val and abs(low - ema_val) <= wick_thr:
+                return True
+            # Wick cross + bounce: low went below EMA, but cross < 35% of range
+            if low < ema_val and (ema_val - low) / rng < 0.35:
+                return True
+        else:
+            # Wick approach from below: high approached EMA without crossing
+            if high <= ema_val and abs(high - ema_val) <= wick_thr:
+                return True
+            # Wick cross + bounce: high went above EMA, but cross < 35% of range
+            if high > ema_val and (high - ema_val) / rng < 0.35:
+                return True
+        return False
+
+    if _near(short_v):
+        return "Near EMA%d" % short_p
+    if _near(long_v):
+        return "Near EMA%d" % long_p
+    if lower <= close <= upper:
+        return "In Band"
+    if close > upper:
+        return "Above Band"
+    return "Below Band"
+
+
 def _trade_action(candle: dict) -> str:
-    """Derive trade action from level_signal + strong_signal + score."""
-    ls = candle.get("level_signal", "")
-    score = candle.get("strong_score", 0)
-    sig = candle.get("strong_signal", "")
+    """Derive trade action from Fib signal + VWAP cross-validation.
+    
+    Rules (Fib × VWAP):
+      1. Fib Sell  + VWAP BD  → SELL  (strong confirmation)
+      2. Fib Buy   + VWAP BO  → BUY   (strong confirmation)
+      3. Fib Sell  + VWAP BO  → ""    (contradiction — suppress)
+      4. Fib Buy   + VWAP BD  → ""    (contradiction — suppress)
+      5. Fib Buy/Sell + VWAP neutral (Above/Below/Near) → follow Fib
+      6. Fib Continue / empty  → ""   (no fresh action)
+    """
+    fib = candle.get("fib_signal", "")
+    vwap = candle.get("vwap_signal", "")
 
-    is_weak = "WEAK" in sig
-    sig_dir = "SELL" if "SELL" in sig else ("BUY" if "BUY" in sig else "")
+    # Parse Fib direction — only fresh Buy/Sell signals generate actions
+    fib_buy  = "Buy" in fib and "Sell" not in fib and "Continue" not in fib
+    fib_sell = "Sell" in fib and "Buy" not in fib and "Continue" not in fib
+    if not fib_buy and not fib_sell:
+        return ""
 
-    # 1. STRONG signals → direct action
-    if "STRONG SELL" in sig:
+    vwap_bo = "BO VWAP" in vwap
+    vwap_bd = "BD VWAP" in vwap
+
+    # ── Cross-validation ────────────────────────────────────────────
+    if fib_sell and vwap_bd:
+        return "SELL"       # Fib Sell confirmed by VWAP breakdown
+    if fib_buy and vwap_bo:
+        return "BUY"        # Fib Buy confirmed by VWAP breakout
+
+    # Contradiction: Fib and VWAP point opposite directions → suppress
+    if fib_buy and vwap_bd:
+        return ""
+    if fib_sell and vwap_bo:
+        return ""
+
+    # VWAP neutral (Above / Below / Near) → trust Fib signal
+    if fib_sell:
         return "SELL"
-    if "STRONG BUY" in sig:
-        return "BUY"
-
-    # 2. Non-weak Sell/Buy with score > 35 → direct action
-    if not is_weak and sig_dir == "SELL" and score > 35:
-        return "SELL"
-    if not is_weak and sig_dir == "BUY" and score > 35:
-        return "BUY"
-
-    # 3. WEAK BUY/SELL with score > 35 → follow direction
-    if is_weak and sig_dir == "SELL" and score > 35:
-        return "SELL"
-    if is_weak and sig_dir == "BUY" and score > 35:
-        return "BUY"
-
-    # --- Only signals with score <= 35 reach here ---
-
-    # 4. Level signals with score > 30
-    if "Rej Fail" in ls and score > 30:
-        if "SELL" in ls:
-            return "SELL"
-        if "BUY" in ls:
-            return "BUY"
-
-    if "Sell Rej" in ls and score > 30:
-        return "SELL"
-    if "Buy Rej" in ls and score > 30:
-        return "BUY"
-
-    # 5. False BO / False BD + score > 30
-    if "False BO" in ls and score > 30:
-        return "SELL"
-    if "False BD" in ls and score > 30:
-        return "BUY"
-
-    # 6. Breakdown / Breakout + score > 35
-    if "Breakdown" in ls and "False" not in ls and score > 35:
-        return "SELL"
-    if "Breakout" in ls and "False" not in ls and score > 35:
+    if fib_buy:
         return "BUY"
 
     return ""
+
+
+def _fib_vwap_override(candle: dict) -> None:
+    """Override fib_signal when L.Signal + VWAP confirm a direction.
+
+    Rule 1 — Price above VWAP + Level Breakdown → Sell
+             Price below VWAP + Level Breakout  → Buy
+    Rule 2 — Level Breakdown + VWAP BD (near/between) → Sell
+             Level Breakout  + VWAP BO (near/between) → Buy
+    Rule 3 — VWAP BO/BD alone → Buy/Sell
+    Rule 4 — VWAP wick rejection → Buy/Sell
+
+    Only applies when fib_signal is empty or Continue (doesn't override fresh signals).
+    """
+    fib = candle.get("fib_signal", "")
+    ls = candle.get("level_signal", "")
+    vwap = candle.get("vwap_signal", "")
+
+    # Only override if fib has no fresh Buy/Sell signal
+    has_fresh = ("Buy" in fib or "Sell" in fib) and "Continue" not in fib
+    if has_fresh:
+        return
+
+    level_bd = "Breakdown" in ls and "False" not in ls
+    level_bo = "Breakout" in ls and "False" not in ls
+    vwap_above = vwap in ("Above",) or "Near From Above" in vwap
+    vwap_below = vwap in ("Below",) or "Near From Below" in vwap
+    vwap_bd = "BD VWAP" in vwap
+    vwap_bo = "BO VWAP" in vwap
+    vwap_rej_buy = "Rej VWAP" in vwap and "Buy" in vwap
+    vwap_rej_sell = "Rej VWAP" in vwap and "Sell" in vwap
+
+    # Rule 1: Price above VWAP but broke down a level → Sell
+    #         Price below VWAP but broke out a level → Buy
+    if level_bd and (vwap_above or vwap_bo):
+        candle["fib_signal"] = "\U0001f534 Sell"
+    elif level_bo and (vwap_below or vwap_bd):
+        candle["fib_signal"] = "\U0001f7e2 Buy"
+    # Rule 2: Near/between — both VWAP and level confirm same direction
+    elif level_bd and vwap_bd:
+        candle["fib_signal"] = "\U0001f534 Sell"
+    elif level_bo and vwap_bo:
+        candle["fib_signal"] = "\U0001f7e2 Buy"
+    # Rule 3: VWAP crossover alone → Buy/Sell
+    elif vwap_bo:
+        candle["fib_signal"] = "\U0001f7e2 Buy"
+    elif vwap_bd:
+        candle["fib_signal"] = "\U0001f534 Sell"
+    # Rule 4: VWAP wick rejection → Buy/Sell
+    elif vwap_rej_buy:
+        candle["fib_signal"] = "\U0001f7e2 Buy"
+    elif vwap_rej_sell:
+        candle["fib_signal"] = "\U0001f534 Sell"
 
 
 def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels,
@@ -1569,39 +1648,12 @@ def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels,
 
 @app.get("/candles/{symbol}")
 def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
-                date: Optional[str] = None):
+                date: Optional[str] = None, ema1: int = 5, ema2: int = 15):
     """Get candles for a symbol. Pass date=YYYY-MM-DD for historical, omit for today."""
     _require_auth()
     try:
-        # Check live-enriched cache first (ensures consistency with live session signals)
         target_date = datetime.date.fromisoformat(date) if date else datetime.date.today()
         date_str = target_date.strftime("%Y-%m-%d")
-        cache_key = f"{symbol.upper()}_{date_str}"
-        if cache_key in _live_candle_cache and _live_candle_cache[cache_key]:
-            cached = _live_candle_cache[cache_key]
-            # Still need levels for the response
-            kite = _kite()
-            if exchange.upper() == "NFO" and not any(c.isdigit() for c in symbol):
-                fut = get_near_month_futures(kite, symbol)
-                tok = fut["instrument_token"]
-            else:
-                from kite_data import get_instrument_token
-                tok = get_instrument_token(kite, symbol, exchange)
-            if date and target_date != datetime.date.today():
-                lookback = target_date - datetime.timedelta(days=7)
-                daily = kite.historical_data(tok, lookback.strftime("%Y-%m-%d"), date_str, "day")
-                prev_day = [d for d in daily if d["date"].date() < target_date]
-                if prev_day:
-                    pd = prev_day[-1]
-                    lv = camarilla.calculate(pd["high"], pd["low"], pd["close"])
-                else:
-                    prev = get_prev_day_ohlc(kite, tok)
-                    lv = camarilla.calculate(prev["high"], prev["low"], prev["close"])
-            else:
-                prev = get_prev_day_ohlc(kite, tok)
-                lv = camarilla.calculate(prev["high"], prev["low"], prev["close"])
-            return {"symbol": symbol.upper(), "interval": interval, "date": date_str,
-                    "candles": cached, "levels": lv.as_dict()}
 
         kite = _kite()
         if exchange.upper() == "NFO" and not any(c.isdigit() for c in symbol):
@@ -1666,6 +1718,97 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
                 else:
                     c["trend"] = "FLAT"
 
+        # ── VWAP computation for REST path ──
+        _cum_tp_vol = 0.0
+        _cum_vol = 0.0
+        for i, c in enumerate(candles):
+            tp = (c["high"] + c["low"] + c["close"]) / 3
+            _cum_tp_vol += tp * c.get("volume", 0)
+            _cum_vol += c.get("volume", 0)
+            vwap_val = round(_cum_tp_vol / _cum_vol, 2) if _cum_vol > 0 else 0
+            c["vwap"] = vwap_val
+            c["vwap_signal"] = ""
+            if vwap_val > 0 and c["close"] > 0:
+                prev_close = candles[i - 1]["close"] if i > 0 else 0
+                near = vwap_val * 0.001
+                if prev_close > 0:
+                    if prev_close < vwap_val and c["close"] > vwap_val:
+                        c["vwap_signal"] = "\U0001f7e2 BO VWAP"
+                    elif prev_close > vwap_val and c["close"] < vwap_val:
+                        c["vwap_signal"] = "\U0001f534 BD VWAP"
+                    elif abs(c["close"] - vwap_val) <= near:
+                        c["vwap_signal"] = "\U0001f7e1 Near From Below" if c["close"] <= vwap_val else "\U0001f7e1 Near From Above"
+                    elif c["close"] > vwap_val:
+                        c["vwap_signal"] = "Above"
+                    else:
+                        c["vwap_signal"] = "Below"
+                elif abs(c["close"] - vwap_val) <= near:
+                    c["vwap_signal"] = "\U0001f7e1 Near From Below" if c["close"] <= vwap_val else "\U0001f7e1 Near From Above"
+                elif c["close"] > vwap_val:
+                    c["vwap_signal"] = "Above"
+                else:
+                    c["vwap_signal"] = "Below"
+                # Wick rejection at VWAP (overrides Near signals)
+                _cr = c["high"] - c["low"]
+                if _cr > 0:
+                    _vwap_near_thr = vwap_val * 0.002  # 0.2% proximity
+                    # Support rejection: low dipped near/below VWAP, closed above
+                    if c["low"] <= vwap_val + _vwap_near_thr and c["close"] > vwap_val:
+                        _lw = min(c["open"], c["close"]) - c["low"]
+                        if _lw / _cr >= 0.40:
+                            c["vwap_signal"] = "\U0001f7e2 Buy Rej VWAP"
+                    # Resistance rejection: high reached near/above VWAP, closed below
+                    elif c["high"] >= vwap_val - _vwap_near_thr and c["close"] < vwap_val:
+                        _uw = c["high"] - max(c["open"], c["close"])
+                        if _uw / _cr >= 0.40:
+                            c["vwap_signal"] = "\U0001f534 Sell Rej VWAP"
+
+        # ── Dual EMA computation (seeded from previous day's candles) ──
+        _ema_seed = max(ema1, ema2)
+        _seed_closes = []
+        try:
+            # Fetch previous trading day candles for EMA warm-up
+            _prev_from = target_date - datetime.timedelta(days=5)
+            _prev_raw = kite.historical_data(
+                tok, _prev_from.strftime("%Y-%m-%d"),
+                (target_date - datetime.timedelta(days=1)).strftime("%Y-%m-%d"),
+                "%dminute" % interval)
+            # Take the last N closes (N = max EMA period)
+            _seed_closes = [c["close"] for c in _prev_raw][-_ema_seed:]
+        except Exception:
+            pass  # fallback: start EMA from first candle of the day
+
+        _m1 = 2 / (ema1 + 1)
+        _m2 = 2 / (ema2 + 1)
+        # Seed EMA from previous day closes
+        _e1_val = _seed_closes[0] if _seed_closes else 0
+        _e2_val = _seed_closes[0] if _seed_closes else 0
+        for sc in _seed_closes[1:]:
+            _e1_val = sc * _m1 + _e1_val * (1 - _m1)
+            _e2_val = sc * _m2 + _e2_val * (1 - _m2)
+
+        for i, c in enumerate(candles):
+            cl = c["close"]
+            if i == 0 and not _seed_closes:
+                _e1_val = cl
+                _e2_val = cl
+                c["ema1"] = round(cl, 2)
+                c["ema2"] = round(cl, 2)
+                c["ema_signal"] = _ema_signal(cl, cl, cl, ema1, ema2, c["high"], c["low"])
+            else:
+                e1_pre = round(_e1_val, 2)
+                e2_pre = round(_e2_val, 2)
+                _e1_val = cl * _m1 + _e1_val * (1 - _m1)
+                _e2_val = cl * _m2 + _e2_val * (1 - _m2)
+                c["ema1"] = round(_e1_val, 2)
+                c["ema2"] = round(_e2_val, 2)
+                c["ema_signal"] = _ema_signal(cl, e1_pre, e2_pre, ema1, ema2, c["high"], c["low"])
+
+        # Fibonacci golden-level signals (fixed for the day, needs full candle list)
+        for i, c in enumerate(candles):
+            c["fib_signal"] = camarilla.fib_signal(lv, candles, i)
+            _fib_vwap_override(c)  # L.Signal + VWAP → override fib_signal
+
         # OI activity classification (price + OI change) — must run BEFORE strong signal
         # Level midpoint position — where is close between two Camarilla levels
         sorted_lvls = sorted(
@@ -1673,6 +1816,13 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
              if isinstance(v, (int, float)) and v > 0
              and k not in ("prev_high", "prev_low", "prev_close")],
             key=lambda x: x[1])
+        # Remove PP if it overlaps/nearly overlaps a Camarilla level (0.15% tolerance)
+        pp_val = dict(sorted_lvls).get("PP", 0)
+        if pp_val > 0:
+            _pp_tol = pp_val * 0.0015
+            cam_vals = [v for k, v in sorted_lvls if k != "PP"]
+            if any(abs(pp_val - cv) <= _pp_tol for cv in cam_vals):
+                sorted_lvls = [(k, v) for k, v in sorted_lvls if k != "PP"]
         # ── Level proximity + S/R flip tracking ───────────────────────────
         # For each Camarilla level (and midpoints), track:
         #   - first_touch: candle index where close first came within threshold
@@ -1901,478 +2051,367 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# ── LLM Signal Analysis on Historical Candles ─────────────────────────────────
+# ── Session Analyser ─────────────────────────────────────────────────────────
+# Accepts a completed stepper session (candles + trades) and returns
+# per-candle findings + overall scoring observations — no LLM, pure rule-based.
 
-class AnalyseRequest(BaseModel):
-    exchange: str = "NFO"
-    interval: int = 15
-    date: Optional[str] = None
-    candle_indices: Optional[list[int]] = None   # analyse specific candles; None = auto-pick key candles
+class SessionAnalyseRequest(BaseModel):
+    candles: list        # enriched candle dicts (as returned by /candles/{symbol})
+    trades:  list = []   # stepTrades from the Flutter viewmodel
+    symbol:  str  = ""
+    date:    str  = ""
 
 
-@app.post("/candles/{symbol}/analyse")
-def analyse_candles_with_llm(symbol: str, body: AnalyseRequest):
-    """Run Ollama LLM analysis on selected candles (BUY/SELL zone candles)."""
-    _require_auth()
-    try:
-        kite = _kite()
-        if body.exchange.upper() == "NFO" and not any(c.isdigit() for c in symbol):
-            fut = get_near_month_futures(kite, symbol)
-            tok = fut["instrument_token"]
-            sym = fut["tradingsymbol"]
-        else:
-            from kite_data import get_instrument_token
-            sym = symbol.upper()
-            tok = get_instrument_token(kite, symbol, body.exchange)
+@app.post("/session/analyse")
+def analyse_session(body: SessionAnalyseRequest):
+    """Deep rule-based session analysis.
+    Checks signal quality, score consistency, exit quality,
+    and generates concrete rule improvement suggestions from loss patterns."""
+    candles = body.candles
+    trades  = body.trades
+    if not candles:
+        return {"findings": [], "summary": "No candles provided."}
 
-        target_date = datetime.date.fromisoformat(body.date) if body.date else datetime.date.today()
-        date_str = target_date.strftime("%Y-%m-%d")
+    findings = []
 
-        # For historical dates, compute levels from that date's prev day
-        if body.date and target_date != datetime.date.today():
-            lookback = target_date - datetime.timedelta(days=7)
-            daily = kite.historical_data(tok, lookback.strftime("%Y-%m-%d"),
-                                         date_str, "day")
-            prev_days = [d for d in daily
-                         if (d["date"].date() if hasattr(d["date"], "date") else d["date"]) < target_date]
-            if prev_days:
-                p = prev_days[-1]
-                prev = {"high": p["high"], "low": p["low"], "close": p["close"]}
-            else:
-                prev = get_prev_day_ohlc(kite, tok)
-        else:
-            prev = get_prev_day_ohlc(kite, tok)
+    def _flag(ci, cat, msg, severity="warn"):
+        findings.append({"candle_index": ci,
+                          "time": candles[ci].get("time", ""),
+                          "category": cat,
+                          "message": msg,
+                          "severity": severity})
 
-        lv = camarilla.calculate(prev["high"], prev["low"], prev["close"])
-        raw = kite.historical_data(tok, date_str, date_str, "%dminute" % body.interval)
+    buy_zones  = {"ABOVE_H7","H6_H7","H5_H6","H4_H5","H3_H4"}
+    sell_zones = {"BELOW_S7","S7_S6","S6_S5","S5_S4","S4_S3"}
 
-        if not raw:
-            return {"symbol": sym, "date": date_str, "llm_signals": [], "message": "No candles found"}
+    # ── Per-candle signal quality checks ──────────────────────────────────────
+    for i, c in enumerate(candles):
+        score    = c.get("strong_score", 0)
+        signal   = c.get("strong_signal", "")
+        action   = c.get("trade_action", "")
+        zone     = c.get("zone", "")
+        oi_sig   = c.get("oi_signal", "—")
+        lvl_sig  = c.get("level_signal", "")
+        vol_sig  = c.get("vol_signal", "—")
+        trend    = c.get("trend", "—")
+        vol_num  = c.get("volume", 0)
+        bd       = c.get("score_bd", {})
+        prev     = candles[i - 1] if i > 0 else None
 
-        # Build enriched candles
-        candles = []
-        for c in raw:
-            candle = {
-                "time": c["date"].strftime("%Y-%m-%d %H:%M") if hasattr(c["date"], "strftime") else str(c["date"])[:16],
-                "open": c["open"], "high": c["high"], "low": c["low"],
-                "close": c["close"], "volume": c["volume"],
-            }
-            candles.append(_enrich_candle(candle, lv))
+        # 1. Score vs Action mismatch
+        if action in ("BUY", "SELL") and score < 40:
+            _flag(i, "Score", "Action=%s but score only %d — threshold too low or factor mismatch" % (action, score), "warn")
 
-        # Pick which candles to analyse with LLM
-        if body.candle_indices:
-            indices = [i for i in body.candle_indices if 0 <= i < len(candles)]
-        else:
-            # Auto-pick: candles with BUY or SELL signal (skip HOLD)
-            indices = [i for i, c in enumerate(candles) if c.get("signal") in ("BUY", "SELL")]
-            # Limit to max 10 to avoid excessive Ollama calls
-            if len(indices) > 10:
-                indices = indices[-10:]
+        # 2. Zone vs signal conflict
+        if action == "BUY"  and zone in sell_zones:
+            _flag(i, "Zone", "BUY in sell zone %s — likely false signal" % zone, "error")
+        if action == "SELL" and zone in buy_zones:
+            _flag(i, "Zone", "SELL in buy zone %s — likely false signal" % zone, "error")
+        if action in ("BUY","SELL") and zone == "CENTRAL":
+            _flag(i, "Zone", "%s in CENTRAL zone — no Camarilla edge" % action, "warn")
 
-        # Run price action analysis for context
-        import datetime as _dt
-        fd = target_date
-        td = target_date
-        hist_candles = historical_data.fetch_multi_day_intraday(
-            kite, tok, sym, body.exchange, days=1, interval_mins=body.interval,
-            from_date=fd, to_date=td)
-        levels_dict = indicators.camarilla_levels(prev["high"], prev["low"], prev["close"])
-        today_candles = hist_candles if hist_candles else []
-        vwap_values = indicators.vwap(today_candles) if today_candles else None
-        pa_result = price_action.analyse(today_candles, levels_dict, vwap_values) if today_candles else {}
+        # 3. Volume confirmation
+        if action in ("BUY","SELL") and vol_num == 0 and "—" in vol_sig:
+            _flag(i, "Volume", "%s signal on zero volume — unconfirmed move" % action, "warn")
+        if action == "BUY"  and "SELL" in vol_sig and "▲" in vol_sig:
+            _flag(i, "Volume", "BUY but strong SELL volume (%s)" % vol_sig, "error")
+        if action == "SELL" and "BUY"  in vol_sig and "▲" in vol_sig:
+            _flag(i, "Volume", "SELL but strong BUY volume (%s)" % vol_sig, "error")
 
-        pa_ctx = {
-            "labels": pa_result.get("labels", []),
-            "zone_stats": pa_result.get("zone_stats", {}),
-            "vwap": pa_result.get("vwap", 0),
-            "atr": pa_result.get("atr", 0),
-            "summary": pa_result.get("summary", ""),
+        # 5. OI contradiction
+        if action == "BUY"  and "Short Build" in oi_sig:
+            _flag(i, "OI", "BUY but Short Build OI — institutional selling" , "error")
+        if action == "SELL" and "Long Build"  in oi_sig:
+            _flag(i, "OI", "SELL but Long Build OI — institutional buying", "error")
+        if action == "BUY"  and "Long Unwind" in oi_sig:
+            _flag(i, "OI", "BUY but Long Unwind OI — longs exiting, not entering", "warn")
+        if action == "SELL" and "Short Cover" in oi_sig:
+            _flag(i, "OI", "SELL but Short Cover OI — shorts closing, not new shorts", "warn")
+
+        # 6. Level Signal contradiction
+        if action == "BUY"  and ("False BO" in lvl_sig or "Sell Rej" in lvl_sig):
+            _flag(i, "LevelSig", "BUY but L.Signal='%s' — trap risk" % lvl_sig, "error")
+        if action == "SELL" and ("False BD" in lvl_sig or "Buy Rej" in lvl_sig):
+            _flag(i, "LevelSig", "SELL but L.Signal='%s' — trap risk" % lvl_sig, "error")
+
+        # 7. Trend conflict
+        if action == "SELL" and trend == "UP":
+            _flag(i, "Trend", "SELL against UP trend — 3-candle downtrend not confirmed", "warn")
+        if action == "BUY"  and trend == "DOWN":
+            _flag(i, "Trend", "BUY against DOWN trend — 3-candle uptrend not confirmed", "warn")
+
+        # 8. Single-factor dominance
+        if bd:
+            dom = max(bd.items(), key=lambda x: abs(x[1]))
+            if abs(dom[1]) >= 20 and score >= 50:
+                _flag(i, "ScoreBD", "Score %d driven mainly by '%s' (+%dpt) — fragile one-factor signal" % (score, dom[0], dom[1]), "info")
+
+        # 9. Consecutive same-direction signals
+        if prev and prev.get("trade_action") == action and action in ("BUY","SELL"):
+            _flag(i, "Repeat", "Consecutive %s signals — overtrading risk or strong trend" % action, "info")
+
+    # ── Deep trade loss analysis ───────────────────────────────────────────────
+    trade_analysis = []
+    loss_patterns  = {}   # pattern -> count
+    win_patterns   = {}
+
+    for t in trades:
+        if t.get("is_hedge"):
+            continue
+        status     = t.get("status", "")
+        pnl_total  = float(t.get("pnl_total", 0) or 0)
+        pnl_pct    = float(t.get("pnl", 0) or 0)
+        action     = t.get("action", "")
+        entry      = float(t.get("entry_price", 0) or 0)
+        exit_price = float(t.get("exit_price", 0) or 0) if t.get("exit_price") is not None else None
+        exit_reason= t.get("exit_reason", "")
+        entry_time = t.get("entry_time", "")
+        exit_time  = t.get("exit_time", "")
+        candle_i   = t.get("candle_index")
+        c_ref      = candles[candle_i] if candle_i is not None and 0 <= int(candle_i) < len(candles) else None
+
+        is_loss    = (status == "CLOSED" and pnl_total < 0)
+        is_win     = (status == "CLOSED" and pnl_total > 0)
+        is_open    = (status == "OPEN")
+
+        ta = {
+            "action": action,
+            "entry_time": entry_time,
+            "exit_time": exit_time,
+            "entry": entry,
+            "exit": exit_price,
+            "exit_reason": exit_reason,
+            "pnl_pct": pnl_pct,
+            "pnl_total": pnl_total,
+            "status": status,
+            "causes": [],
+            "what_went_wrong": [],
+            "rule_suggestions": [],
         }
 
-        # Run Ollama on each selected candle
-        llm_signals = []
-        for idx in indices:
-            c = candles[idx]
-            try:
-                sig = ollama_agent.generate_signal(
-                    sym, c["close"], lv,
-                    exchange=body.exchange,
-                    price_action_ctx=pa_ctx,
-                )
-                llm_signals.append({
-                    "candle_index": idx,
-                    "candle_time": c["time"],
-                    "close": c["close"],
-                    "zone": c.get("zone", ""),
-                    "llm_signal": sig.get("signal", ""),
-                    "strategy": sig.get("strategy", ""),
-                    "entry": sig.get("entry"),
-                    "target": sig.get("target"),
-                    "stop_loss": sig.get("stop_loss"),
-                    "risk_reward": sig.get("risk_reward"),
-                    "confidence": sig.get("confidence", 0),
-                    "reasoning": sig.get("reasoning", ""),
-                    "signal_id": sig.get("id"),
+        if c_ref:
+            zone     = c_ref.get("zone", "")
+            oi_sig   = c_ref.get("oi_signal", "—")
+            lvl_sig  = c_ref.get("level_signal", "")
+            vol_sig  = c_ref.get("vol_signal", "—")
+            trend    = c_ref.get("trend", "—")
+            score    = c_ref.get("strong_score", 0)
+            bd       = c_ref.get("score_bd", {})
+            opt_type = "CE" if "CE" in action else ("PE" if "PE" in action else "")
+            direction = "SELL" if "CE" in action else ("BUY" if "PE" in action else "")
+
+            # ── Root cause analysis for losses ──
+            if is_loss:
+                # A. Zone mismatch
+                if direction == "SELL" and zone in buy_zones:
+                    ta["causes"].append("traded in BUY zone (%s)" % zone)
+                    ta["what_went_wrong"].append("Camarilla zone was bullish (%s) — selling CE was counter-trend" % zone)
+                    ta["rule_suggestions"].append("Block CE sells when zone is in %s" % zone)
+                    loss_patterns["zone_conflict"] = loss_patterns.get("zone_conflict", 0) + 1
+                if direction == "BUY" and zone in sell_zones:
+                    ta["causes"].append("traded in SELL zone (%s)" % zone)
+                    ta["what_went_wrong"].append("Camarilla zone was bearish (%s) — buying PE was counter-trend" % zone)
+                    ta["rule_suggestions"].append("Block PE sells when zone is in %s" % zone)
+                    loss_patterns["zone_conflict"] = loss_patterns.get("zone_conflict", 0) + 1
+
+                # B. OI contradiction at entry
+                if direction == "SELL" and "Long Build" in oi_sig:
+                    ta["causes"].append("OI showed Long Build at CE sell entry")
+                    ta["what_went_wrong"].append("Institutions were building longs — CE premium expanded instead of decaying")
+                    ta["rule_suggestions"].append("Add OI filter: block CE sells when OI = Long Build")
+                    loss_patterns["oi_conflict"] = loss_patterns.get("oi_conflict", 0) + 1
+                if direction == "BUY" and "Short Build" in oi_sig:
+                    ta["causes"].append("OI showed Short Build at PE sell entry")
+                    ta["what_went_wrong"].append("Institutions were building shorts — PE premium expanded instead of decaying")
+                    ta["rule_suggestions"].append("Add OI filter: block PE sells when OI = Short Build")
+                    loss_patterns["oi_conflict"] = loss_patterns.get("oi_conflict", 0) + 1
+
+                # C. Level signal trap
+                if direction == "SELL" and ("False BD" in lvl_sig or "Buy Rej" in lvl_sig):
+                    ta["causes"].append("L.Signal was '%s' at CE sell — bullish trap" % lvl_sig)
+                    ta["what_went_wrong"].append("Level signal suggested bullish move — CE should not have been sold")
+                    ta["rule_suggestions"].append("Block CE sells when L.Signal is False BD or Buy Rej")
+                    loss_patterns["lvlsig_trap"] = loss_patterns.get("lvlsig_trap", 0) + 1
+                if direction == "BUY" and ("False BO" in lvl_sig or "Sell Rej" in lvl_sig):
+                    ta["causes"].append("L.Signal was '%s' at PE sell — bearish trap" % lvl_sig)
+                    ta["what_went_wrong"].append("Level signal suggested bearish move — PE should not have been sold")
+                    ta["rule_suggestions"].append("Block PE sells when L.Signal is False BO or Sell Rej")
+                    loss_patterns["lvlsig_trap"] = loss_patterns.get("lvlsig_trap", 0) + 1
+
+                # E. Trend conflict
+                if direction == "SELL" and trend == "UP":
+                    ta["causes"].append("3-candle trend was UP at CE sell entry")
+                    ta["what_went_wrong"].append("Short-term trend was up — CE premium kept rising (SL hit)")
+                    ta["rule_suggestions"].append("Require trend=DOWN or FLAT before entering CE sell")
+                    loss_patterns["trend_conflict"] = loss_patterns.get("trend_conflict", 0) + 1
+                if direction == "BUY" and trend == "DOWN":
+                    ta["causes"].append("3-candle trend was DOWN at PE sell entry")
+                    ta["what_went_wrong"].append("Short-term trend was down — PE premium kept rising (SL hit)")
+                    ta["rule_suggestions"].append("Require trend=UP or FLAT before entering PE sell")
+                    loss_patterns["trend_conflict"] = loss_patterns.get("trend_conflict", 0) + 1
+
+                # F. Score was low at entry
+                if score < 45:
+                    ta["causes"].append("score was only %d at entry (below reliable threshold)" % score)
+                    ta["what_went_wrong"].append("Low confidence signal — score %d means factors were conflicting" % score)
+                    ta["rule_suggestions"].append("Raise minimum score threshold to 50+ to avoid weak signals")
+                    loss_patterns["low_score"] = loss_patterns.get("low_score", 0) + 1
+
+                # G. Volume was absent
+                if "—" in vol_sig and t.get("volume", 0) == 0:
+                    ta["causes"].append("no volume confirmation at entry")
+                    ta["what_went_wrong"].append("Trade entered without volume confirmation — move lacked conviction")
+                    ta["rule_suggestions"].append("Require vol_signal != '—' for high-confidence entries")
+                    loss_patterns["no_volume"] = loss_patterns.get("no_volume", 0) + 1
+
+                # H. Early exit analysis
+                if exit_reason == "SL" and exit_price and entry:
+                    loss_pct = abs((exit_price - entry) / entry * 100)
+                    ta["what_went_wrong"].append("Hit SL at %.1f%% loss (entry=%.1f exit=%.1f)" % (loss_pct, entry, exit_price))
+                    if loss_pct < 5:
+                        ta["what_went_wrong"].append("SL was very tight (< 5%%) — normal premium fluctuation triggered exit")
+                        ta["rule_suggestions"].append("Consider wider SL (15-25%%) or ATR-based SL for option premium volatility")
+                        loss_patterns["tight_sl"] = loss_patterns.get("tight_sl", 0) + 1
+                    elif loss_pct > 25:
+                        ta["rule_suggestions"].append("SL of %.1f%% is wide — consider tighter SL with better entry timing" % loss_pct)
+
+                if exit_reason == "TRAIL SL":
+                    ta["what_went_wrong"].append("Trailing SL triggered — trade was profitable but gave back gains")
+                    ta["rule_suggestions"].append("Review trailing SL parameters — consider locking more profit at 10%% gain")
+                    loss_patterns["trail_sl"] = loss_patterns.get("trail_sl", 0) + 1
+
+                if exit_reason == "OPP SIGNAL":
+                    ta["what_went_wrong"].append("Closed by opposite signal — check if closing was premature")
+                    ta["rule_suggestions"].append("Evaluate if 'close on opposite signal' is giving up profitable trades early")
+                    loss_patterns["opp_exit"] = loss_patterns.get("opp_exit", 0) + 1
+
+                if not ta["causes"]:
+                    ta["causes"].append("no specific rule violation detected — may be normal market noise")
+
+            elif is_win:
+                win_patterns["exit_reason_" + exit_reason] = win_patterns.get("exit_reason_" + exit_reason, 0) + 1
+                if zone in (buy_zones if direction == "BUY" else sell_zones):
+                    win_patterns["zone_aligned"] = win_patterns.get("zone_aligned", 0) + 1
+                if score >= 60:
+                    win_patterns["high_score"] = win_patterns.get("high_score", 0) + 1
+
+        trade_analysis.append(ta)
+
+    # ── Global improvement suggestions ────────────────────────────────────────
+    improvements = []
+    total_trades  = len([t for t in trades if not t.get("is_hedge")])
+    loss_trades   = len([t for t in trade_analysis if t["status"] == "CLOSED" and t["pnl_total"] < 0])
+    win_trades    = len([t for t in trade_analysis if t["status"] == "CLOSED" and t["pnl_total"] > 0])
+    open_trades   = len([t for t in trade_analysis if t["status"] == "OPEN"])
+
+    if total_trades > 0:
+        # Top loss patterns → concrete rule suggestions
+        sorted_patterns = sorted(loss_patterns.items(), key=lambda x: x[1], reverse=True)
+        for pat, cnt in sorted_patterns:
+            pct = round(cnt / max(loss_trades, 1) * 100)
+            if pat == "oi_conflict":
+                improvements.append({
+                    "priority": "HIGH",
+                    "pattern": "OI Contradiction (%d/%d loss trades = %d%%)" % (cnt, loss_trades, pct),
+                    "suggestion": "Add OI guard: skip CE sell when oi_signal=Long Build; skip PE sell when oi_signal=Short Build. This is the most reliable institutional footprint.",
+                    "code_hint": "if (action=='SELL_CE' and 'Long Build' in oi_signal) or (action=='SELL_PE' and 'Short Build' in oi_signal): skip_trade()"
                 })
-            except Exception as ex:
-                llm_signals.append({
-                    "candle_index": idx,
-                    "candle_time": c["time"],
-                    "close": c["close"],
-                    "error": str(ex),
+            elif pat == "zone_conflict":
+                improvements.append({
+                    "priority": "HIGH",
+                    "pattern": "Zone Conflict (%d/%d loss trades = %d%%)" % (cnt, loss_trades, pct),
+                    "suggestion": "Strengthen zone filter: CE sells only in CENTRAL or sell zones (S3-S7). PE sells only in CENTRAL or buy zones (H3-H7). Current score already penalises this but action still fires.",
+                    "code_hint": "if direction=='CE_SELL' and zone in buy_zones: block; if direction=='PE_SELL' and zone in sell_zones: block"
+                })
+            elif pat == "trend_conflict":
+                improvements.append({
+                    "priority": "MEDIUM",
+                    "pattern": "Trend Conflict (%d/%d loss trades = %d%%)" % (cnt, loss_trades, pct),
+                    "suggestion": "Add trend alignment gate: CE sells require trend != UP; PE sells require trend != DOWN. A 3-candle trend against you is early warning.",
+                    "code_hint": "if direction=='CE_SELL' and trend=='UP': require extra confirmation (OI + Level signal)"
+                })
+            elif pat == "lvlsig_trap":
+                improvements.append({
+                    "priority": "MEDIUM",
+                    "pattern": "Level Signal Trap (%d/%d loss trades = %d%%)" % (cnt, loss_trades, pct),
+                    "suggestion": "L.Signal shows False BO/BD or rejection — these are reversal signals. Never trade in the opposite direction when these appear.",
+                    "code_hint": "if lvl_signal in ['False BO', 'Buy Rej'] and action=='CE_SELL': block"
+                })
+            elif pat == "low_score":
+                improvements.append({
+                    "priority": "MEDIUM",
+                    "pattern": "Low Score Entry (%d/%d loss trades = %d%%)" % (cnt, loss_trades, pct),
+                    "suggestion": "Raise minimum score threshold from current to 50. Low-score trades have conflicting factors and are essentially coin-flips.",
+                    "code_hint": "if strong_score < 50: skip trade (current minScore slider controls this)"
+                })
+            elif pat == "tight_sl":
+                improvements.append({
+                    "priority": "MEDIUM",
+                    "pattern": "SL Too Tight (%d/%d loss trades = %d%%)" % (cnt, loss_trades, pct),
+                    "suggestion": "Options premium fluctuates 5-10%% intracandle even without directional move. Use 20-25%% SL minimum or set SL based on option delta * underlying move.",
+                    "code_hint": "slPct = max(20, calculated_sl) — avoid < 15%%"
+                })
+            elif pat == "opp_exit":
+                improvements.append({
+                    "priority": "LOW",
+                    "pattern": "Opposite Signal Early Exit (%d/%d loss trades = %d%%)" % (cnt, loss_trades, pct),
+                    "suggestion": "Review 'close on opposite signal' — check if those trades would have been profitable if held to TP. Consider only closing if new signal score >= 65.",
+                    "code_hint": "if closeOnOpposite: only close if new_signal_score >= 65"
                 })
 
-        return {
-            "symbol": sym,
-            "date": date_str,
-            "total_candles": len(candles),
-            "analysed_count": len(indices),
-            "llm_signals": llm_signals,
-        }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        # Win pattern observations
+        win_obs = []
+        if win_patterns.get("zone_aligned", 0) > 0:
+            win_obs.append("Wins correlated with correct-zone trades (%d wins)" % win_patterns["zone_aligned"])
+        if win_patterns.get("high_score", 0) > 0:
+            win_obs.append("Wins correlated with score >= 60 (%d wins)" % win_patterns["high_score"])
+        tp_exits = win_patterns.get("exit_reason_TP", 0)
+        if tp_exits > 0:
+            win_obs.append("%d trades hit TP — these are the clean setups to replicate" % tp_exits)
+    else:
+        win_obs = []
 
+    # ── Summary ───────────────────────────────────────────────────────────────
+    n_errors = sum(1 for f in findings if f["severity"] == "error")
+    n_warns  = sum(1 for f in findings if f["severity"] == "warn")
+    n_info   = sum(1 for f in findings if f["severity"] == "info")
+    categories = {}
+    for f in findings:
+        categories[f["category"]] = categories.get(f["category"], 0) + 1
 
-# ── Batch LLM Analysis (single Ollama call) ─────────────────────────────────
+    wr = round(win_trades / max(win_trades + loss_trades, 1) * 100)
+    summary = (
+        "%d candles, %d trades (W:%d L:%d O:%d WR:%d%%) — "
+        "%d finding(s) (%d error, %d warn). "
+        "%d improvement suggestion(s)."
+    ) % (len(candles), total_trades, win_trades, loss_trades, open_trades, wr,
+         n_errors + n_warns, n_errors, n_warns, len(improvements))
 
-@app.post("/candles/{symbol}/analyse-batch")
-def analyse_candles_batch(symbol: str, body: AnalyseRequest):
-    """Run a single Ollama LLM call to analyse all candles for the day."""
-    _require_auth()
-    try:
-        kite = _kite()
-        if body.exchange.upper() == "NFO" and not any(c.isdigit() for c in symbol):
-            fut = get_near_month_futures(kite, symbol)
-            tok = fut["instrument_token"]
-            sym = fut["tradingsymbol"]
-        else:
-            from kite_data import get_instrument_token
-            sym = symbol.upper()
-            tok = get_instrument_token(kite, symbol, body.exchange)
-
-        target_date = datetime.date.fromisoformat(body.date) if body.date else datetime.date.today()
-        date_str = target_date.strftime("%Y-%m-%d")
-
-        # Compute levels from prev day
-        if body.date and target_date != datetime.date.today():
-            lookback = target_date - datetime.timedelta(days=7)
-            daily = kite.historical_data(tok, lookback.strftime("%Y-%m-%d"),
-                                         date_str, "day")
-            prev_days = [d for d in daily
-                         if (d["date"].date() if hasattr(d["date"], "date") else d["date"]) < target_date]
-            if prev_days:
-                p = prev_days[-1]
-                prev = {"high": p["high"], "low": p["low"], "close": p["close"]}
-            else:
-                prev = get_prev_day_ohlc(kite, tok)
-        else:
-            prev = get_prev_day_ohlc(kite, tok)
-
-        lv = camarilla.calculate(prev["high"], prev["low"], prev["close"])
-        raw = kite.historical_data(tok, date_str, date_str, "%dminute" % body.interval)
-
-        if not raw:
-            return {"symbol": sym, "date": date_str, "llm_signals": [], "message": "No candles found"}
-
-        candles = []
-        for c in raw:
-            candle = {
-                "time": c["date"].strftime("%Y-%m-%d %H:%M") if hasattr(c["date"], "strftime") else str(c["date"])[:16],
-                "open": c["open"], "high": c["high"], "low": c["low"],
-                "close": c["close"], "volume": c["volume"],
-            }
-            candles.append(_enrich_candle(candle, lv))
-
-        # Get price action context
-        import datetime as _dt
-        fd = target_date
-        td = target_date
-        hist_candles = historical_data.fetch_multi_day_intraday(
-            kite, tok, sym, body.exchange, days=1, interval_mins=body.interval,
-            from_date=fd, to_date=td)
-        levels_dict = indicators.camarilla_levels(prev["high"], prev["low"], prev["close"])
-        today_candles = hist_candles if hist_candles else []
-        vwap_values = indicators.vwap(today_candles) if today_candles else None
-        pa_result = price_action.analyse(today_candles, levels_dict, vwap_values) if today_candles else {}
-
-        pa_ctx = {
-            "labels": pa_result.get("labels", []),
-            "zone_stats": pa_result.get("zone_stats", {}),
-            "vwap": pa_result.get("vwap", 0),
-            "atr": pa_result.get("atr", 0),
-            "summary": pa_result.get("summary", ""),
-        }
-
-        # Single Ollama call for batch analysis
-        llm_signals = ollama_agent.generate_batch_signals(
-            sym, candles, lv, exchange=body.exchange, price_action_ctx=pa_ctx)
-
-        # Enrich signals with candle data
-        for sig in llm_signals:
-            idx = sig.get("candle_index")
-            if idx is not None and 0 <= idx < len(candles):
-                sig["candle_time"] = candles[idx]["time"]
-                sig["close"] = candles[idx]["close"]
-                sig["zone"] = candles[idx].get("zone", "")
-
-        return {
-            "symbol": sym,
-            "date": date_str,
-            "total_candles": len(candles),
-            "analysed_count": len(llm_signals),
-            "llm_signals": llm_signals,
-        }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-# ── Fine-Tune Model ──────────────────────────────────────────────────────────
-
-class FineTuneRequest(BaseModel):
-    base_model: Optional[str] = None
-    model_name: Optional[str] = None
-
-
-@app.post("/model/fine-tune")
-def fine_tune_model(body: FineTuneRequest):
-    """Build a custom Ollama model from confirmed training labels."""
-    try:
-        result = fine_tune.create_custom_model(
-            base_model=body.base_model,
-            model_name=body.model_name,
-        )
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@app.get("/model/fine-tune/preview")
-def fine_tune_preview():
-    """Preview the Modelfile that would be generated."""
-    try:
-        labels = fine_tune.get_confirmed_labels()
-        if not labels:
-            return {"num_examples": 0, "modelfile": "", "message": "No confirmed labels"}
-        modelfile = fine_tune.generate_modelfile(labels=labels)
-        return {
-            "num_examples": len(labels),
-            "num_correct": sum(1 for l in labels if l.get("user_correct") == 1),
-            "num_incorrect": sum(1 for l in labels if l.get("user_correct") == 0),
-            "modelfile": modelfile,
-        }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-# ── Signal History ────────────────────────────────────────────────────────────
-
-@app.get("/signals/history")
-def signals_history():
-    signal_db.init_db()
-    import sqlite3
-    db = os.path.join(os.path.dirname(__file__), ".trading_signals.db")
-    conn = sqlite3.connect(db)
-    conn.row_factory = sqlite3.Row
-    rows = conn.execute("""
-        SELECT s.id, s.timestamp, s.symbol, s.exchange, s.ltp, s.zone,
-               s.signal, s.strategy, s.entry, s.target, s.stop_loss,
-               s.risk_reward, s.reasoning,
-               o.result, o.pnl_points, o.notes
-        FROM signals s
-        LEFT JOIN outcomes o ON o.signal_id = s.id
-        ORDER BY s.timestamp DESC LIMIT 100
-    """).fetchall()
-    conn.close()
-    return {"signals": [dict(r) for r in rows]}
-
-
-@app.post("/signals/{signal_id}/outcome")
-def record_outcome(signal_id: int, body: OutcomeRequest):
-    try:
-        signal_db.record_outcome(signal_id, body.result, body.pnl_points, body.notes or "")
-        return {"status": "recorded"}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-
-@app.put("/signals/{signal_id}/outcome")
-def update_outcome(signal_id: int, body: OutcomeRequest):
-    """Update an existing outcome (re-mark, change PnL, add notes)."""
-    try:
-        signal_db.update_outcome(signal_id, body.result, body.pnl_points, body.notes)
-        return {"status": "updated"}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-
-# ── Price Action Analysis ─────────────────────────────────────────────────────
-
-class LabelConfirmation(BaseModel):
-    correct: bool
-    notes: Optional[str] = ""
-
-
-@app.get("/price-action/{symbol}")
-def get_price_action(symbol: str, exchange: str = "NFO", interval: int = 15,
-                     days: int = 5, from_date: Optional[str] = None, to_date: Optional[str] = None):
-    """Run price action analysis on recent candles + Camarilla levels."""
-    _require_auth()
-    try:
-        kite = _kite()
-        if exchange.upper() == "NFO" and not any(c.isdigit() for c in symbol):
-            fut = get_near_month_futures(kite, symbol)
-            tok = fut["instrument_token"]
-            sym = fut["tradingsymbol"]
-        else:
-            from kite_data import get_instrument_token
-            sym = symbol.upper()
-            tok = get_instrument_token(kite, symbol, exchange)
-
-        # Get prev day OHLC for Camarilla levels
-        # When analysing historical dates, use the prev day relative to from_date
-        import datetime as _dt
-        fd = _dt.date.fromisoformat(from_date) if from_date else None
-        td = _dt.date.fromisoformat(to_date) if to_date else None
-
-        if fd:
-            # Fetch daily candles around from_date to get the previous trading day
-            lookback = fd - _dt.timedelta(days=7)
-            daily = kite.historical_data(tok, lookback.strftime("%Y-%m-%d"),
-                                         fd.strftime("%Y-%m-%d"), "day")
-            # Find the last completed day BEFORE from_date
-            prev_days = [d for d in daily
-                         if (d["date"].date() if hasattr(d["date"], "date") else d["date"]) < fd]
-            if not prev_days:
-                raise HTTPException(status_code=400,
-                    detail=f"No previous day data found before {from_date}")
-            p = prev_days[-1]
-            prev = {"high": p["high"], "low": p["low"], "close": p["close"],
-                     "open": p["open"], "volume": p["volume"],
-                     "date": str(p["date"])}
-        else:
-            prev = get_prev_day_ohlc(kite, tok)
-
-        levels = indicators.camarilla_levels(prev["high"], prev["low"], prev["close"])
-
-        # Fetch candles
-        candles = historical_data.fetch_multi_day_intraday(
-            kite, tok, sym, exchange, days=days, interval_mins=interval,
-            from_date=fd, to_date=td)
-
-        if not candles:
-            return {"symbol": sym, "labels": [], "zone_stats": {},
-                    "summary": "No candle data available", "vwap": 0, "atr": 0}
-
-        # Compute VWAP on the target date's candles (or today if no date specified)
-        target_date_str = fd.strftime("%Y-%m-%d") if fd else _dt.date.today().strftime("%Y-%m-%d")
-        target_candles = [c for c in candles if c.get("date") == target_date_str]
-        # If no candles match the target date, use the last date's candles
-        if not target_candles and candles:
-            last_date = candles[-1].get("date", "")
-            target_candles = [c for c in candles if c.get("date") == last_date]
-        vwap_values = indicators.vwap(target_candles) if target_candles else None
-
-        # For analysis, use full vwap across all candles (padded for non-today)
-        full_vwap = None
-        if vwap_values:
-            older_count = len(candles) - len(target_candles)
-            full_vwap = [0.0] * older_count + vwap_values
-
-        # Run price action analysis
-        result = price_action.analyse(candles, levels, full_vwap)
-
-        # Save labels to DB
-        if result["labels"]:
-            timeframe = f"{interval}min"
-            label_ids = signal_db.save_price_action_labels(
-                sym, exchange, timeframe, result["labels"])
-            for label, lid in zip(result["labels"], label_ids):
-                label["id"] = lid
-
-        result["symbol"] = sym
-        result["levels"] = levels
-        result["prev_day"] = prev
-        # Include raw candles for verification
-        result["candles"] = candles
-        return result
-
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@app.get("/price-action/{symbol}/labels")
-def get_labels(symbol: str):
-    """Get recent price action labels for a symbol."""
-    try:
-        labels = signal_db.get_recent_labels(symbol)
-        return {"labels": labels}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@app.post("/price-action/labels/{label_id}/confirm")
-def confirm_label(label_id: int, body: LabelConfirmation):
-    """User confirms or rejects a detected price action label."""
-    try:
-        signal_db.confirm_label(label_id, body.correct, body.notes or "")
-        return {"status": "confirmed"}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-
-class LabelUpdate(BaseModel):
-    label_type: Optional[str] = None
-    confidence: Optional[float] = None
-    direction: Optional[str] = None
-    description: Optional[str] = None
-    user_correct: Optional[bool] = None
-    user_notes: Optional[str] = None
-
-
-@app.get("/price-action/labels/all")
-def get_all_labels(symbol: str = "", confirmed_only: bool = False,
-                   label_type: str = "", limit: int = 200):
-    """Get all price action labels with filters."""
-    try:
-        labels = signal_db.get_all_labels(symbol, confirmed_only, label_type, limit)
-        stats = signal_db.get_label_stats(symbol)
-        return {"labels": labels, "stats": stats}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@app.put("/price-action/labels/{label_id}")
-def update_label(label_id: int, body: LabelUpdate):
-    """Edit a price action label's fields."""
-    try:
-        signal_db.update_label(
-            label_id,
-            label_type=body.label_type,
-            confidence=body.confidence,
-            direction=body.direction,
-            description=body.description,
-            user_correct=body.user_correct,
-            user_notes=body.user_notes,
-        )
-        return {"status": "updated"}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-
-@app.delete("/price-action/labels/{label_id}")
-def delete_label(label_id: int):
-    """Delete a price action label."""
-    try:
-        signal_db.delete_label(label_id)
-        return {"status": "deleted"}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    return {
+        "total_candles":    len(candles),
+        "total_trades":     total_trades,
+        "win_trades":       win_trades,
+        "loss_trades":      loss_trades,
+        "open_trades":      open_trades,
+        "win_rate":         wr,
+        "total_findings":   len(findings),
+        "errors":           n_errors,
+        "warnings":         n_warns,
+        "info":             n_info,
+        "findings":         findings,
+        "trade_analysis":   trade_analysis,
+        "improvements":     improvements,
+        "win_observations": win_obs,
+        "loss_patterns":    loss_patterns,
+        "summary":          summary,
+        "category_counts":  categories,
+    }
 
 
 # ── WebSocket Live Feed ───────────────────────────────────────────────────────
 
 @app.websocket("/ws/live/{symbol}")
-async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", interval: int = 15):
+async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", interval: int = 15, ema1: int = 5, ema2: int = 15):
     await websocket.accept()
     _ws_clients.append(websocket)
 
@@ -2493,7 +2532,30 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
 
         # Candle builder state + volume context
         state = {"current": None, "closed_candles": [], "total_vol": 0,
-                 "vol_at_candle_start": 0}
+                 "vol_at_candle_start": 0, "vwap_cum_tp_vol": 0, "vwap_cum_vol": 0,
+                 "ema1_val": 0.0, "ema2_val": 0.0, "ema_count": 0}
+
+        # Seed EMA from previous day's candles for warm start
+        try:
+            _ema_seed = max(ema1, ema2)
+            _prev_from = datetime.date.today() - datetime.timedelta(days=5)
+            _prev_to = datetime.date.today() - datetime.timedelta(days=1)
+            _prev_raw = kite.historical_data(
+                tok, _prev_from.strftime("%Y-%m-%d"),
+                _prev_to.strftime("%Y-%m-%d"),
+                "%dminute" % interval)
+            _seed_closes = [c["close"] for c in _prev_raw][-_ema_seed:]
+            if _seed_closes:
+                _sm1 = 2 / (ema1 + 1)
+                _sm2 = 2 / (ema2 + 1)
+                state["ema1_val"] = _seed_closes[0]
+                state["ema2_val"] = _seed_closes[0]
+                for _sc in _seed_closes[1:]:
+                    state["ema1_val"] = _sc * _sm1 + state["ema1_val"] * (1 - _sm1)
+                    state["ema2_val"] = _sc * _sm2 + state["ema2_val"] * (1 - _sm2)
+                state["ema_count"] = len(_seed_closes)
+        except Exception:
+            pass  # fallback: start EMA from first candle
 
         # ── Load today's historical candles and send to frontend ──
         # Note: _ws_enrich_full must be defined first (it's defined below),
@@ -2513,6 +2575,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                 _hist_candles_to_send.append(candle)
             if _hist_candles_to_send:
                 state["total_vol"] = sum(c["volume"] for c in _hist_candles_to_send)
+                state["n_hist"] = len(_hist_candles_to_send)
         except Exception as e:
             print(f"[WS] Could not load historical candles: {e}")
             import traceback; traceback.print_exc()
@@ -2547,8 +2610,9 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
         def _ws_enrich_full(candle, commit=True):
             """Enrich a candle with all signal data. If commit=False, don't modify state (for forming candle)."""
             n = len(state["closed_candles"])
-            avg_vol = state["total_vol"] / (n + 1) if n > 0 else 0
-            prev = state["closed_candles"][-1:] if state["closed_candles"] else None
+            n_denom = max(state.get("n_hist", 1), n + 1)
+            avg_vol = state["total_vol"] / n_denom if state["total_vol"] > 0 else 0
+            prev = state["closed_candles"][-20:] if state["closed_candles"] else None
             enriched = _enrich_candle(candle, lv, prev_candles=prev, avg_vol=avg_vol)
             prev_enriched = state["closed_candles"][-1] if state["closed_candles"] else None
             # OI classification
@@ -2574,6 +2638,90 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     enriched["oi_signal"] = "—"
             else:
                 enriched["oi_signal"] = "—"
+            # ── VWAP computation + signal ─────────────────────────────────
+            _v_high = enriched.get("high", 0)
+            _v_low  = enriched.get("low", 0)
+            _v_close = enriched.get("close", 0)
+            _v_vol  = enriched.get("volume", 0)
+            _v_tp   = (_v_high + _v_low + _v_close) / 3 if (_v_high + _v_low + _v_close) > 0 else 0
+            if commit:
+                state["vwap_cum_tp_vol"] += _v_tp * _v_vol
+                state["vwap_cum_vol"]    += _v_vol
+            _vwap_val = 0
+            _cum_tv = state["vwap_cum_tp_vol"] + (0 if commit else _v_tp * _v_vol)
+            _cum_v  = state["vwap_cum_vol"]    + (0 if commit else _v_vol)
+            if _cum_v > 0:
+                _vwap_val = round(_cum_tv / _cum_v, 2)
+            enriched["vwap"] = _vwap_val
+            # VWAP signal: breakout/breakdown/near
+            enriched["vwap_signal"] = ""
+            if _vwap_val > 0 and _v_close > 0:
+                _v_prev = prev_enriched.get("close", 0) if prev_enriched else 0
+                _v_near = _vwap_val * 0.001  # 0.1% threshold for "near"
+                if _v_prev > 0:
+                    if _v_prev < _vwap_val and _v_close > _vwap_val:
+                        enriched["vwap_signal"] = "\U0001f7e2 BO VWAP"
+                    elif _v_prev > _vwap_val and _v_close < _vwap_val:
+                        enriched["vwap_signal"] = "\U0001f534 BD VWAP"
+                    elif abs(_v_close - _vwap_val) <= _v_near:
+                        enriched["vwap_signal"] = "\U0001f7e1 Near From Below" if _v_close <= _vwap_val else "\U0001f7e1 Near From Above"
+                    elif _v_close > _vwap_val:
+                        enriched["vwap_signal"] = "Above"
+                    else:
+                        enriched["vwap_signal"] = "Below"
+                elif abs(_v_close - _vwap_val) <= _v_near:
+                    enriched["vwap_signal"] = "\U0001f7e1 Near From Below" if _v_close <= _vwap_val else "\U0001f7e1 Near From Above"
+                elif _v_close > _vwap_val:
+                    enriched["vwap_signal"] = "Above"
+                else:
+                    enriched["vwap_signal"] = "Below"
+                # Wick rejection at VWAP (overrides Near signals)
+                _v_hi = enriched.get("high", 0)
+                _v_lo = enriched.get("low", 0)
+                _v_op = enriched.get("open", 0)
+                _v_cr = _v_hi - _v_lo
+                if _v_cr > 0:
+                    _vwap_near_thr = _vwap_val * 0.002
+                    if _v_lo <= _vwap_val + _vwap_near_thr and _v_close > _vwap_val:
+                        _lw = min(_v_op, _v_close) - _v_lo
+                        if _lw / _v_cr >= 0.40:
+                            enriched["vwap_signal"] = "\U0001f7e2 Buy Rej VWAP"
+                    elif _v_hi >= _vwap_val - _vwap_near_thr and _v_close < _vwap_val:
+                        _uw = _v_hi - max(_v_op, _v_close)
+                        if _uw / _v_cr >= 0.40:
+                            enriched["vwap_signal"] = "\U0001f534 Sell Rej VWAP"
+            # ── Dual EMA computation ──
+            _e_close = enriched.get("close", 0)
+            _e_m1 = 2 / (ema1 + 1)
+            _e_m2 = 2 / (ema2 + 1)
+            # Capture pre-update EMA for signal (so "Near" fires when price touches)
+            _e1_pre = round(state["ema1_val"], 2) if state["ema_count"] > 0 else 0
+            _e2_pre = round(state["ema2_val"], 2) if state["ema_count"] > 0 else 0
+            if commit:
+                if state["ema_count"] == 0:
+                    state["ema1_val"] = _e_close
+                    state["ema2_val"] = _e_close
+                else:
+                    state["ema1_val"] = _e_close * _e_m1 + state["ema1_val"] * (1 - _e_m1)
+                    state["ema2_val"] = _e_close * _e_m2 + state["ema2_val"] * (1 - _e_m2)
+                state["ema_count"] += 1
+                _e1 = round(state["ema1_val"], 2)
+                _e2 = round(state["ema2_val"], 2)
+            else:
+                if state["ema_count"] == 0:
+                    _e1 = round(_e_close, 2)
+                    _e2 = round(_e_close, 2)
+                else:
+                    _e1 = round(_e_close * _e_m1 + state["ema1_val"] * (1 - _e_m1), 2)
+                    _e2 = round(_e_close * _e_m2 + state["ema2_val"] * (1 - _e_m2), 2)
+            enriched["ema1"] = _e1
+            enriched["ema2"] = _e2
+            _e_hi = enriched.get("high", 0)
+            _e_lo = enriched.get("low", 0)
+            if _e1_pre > 0:
+                enriched["ema_signal"] = _ema_signal(_e_close, _e1_pre, _e2_pre, ema1, ema2, _e_hi, _e_lo)
+            else:
+                enriched["ema_signal"] = _ema_signal(_e_close, _e1, _e2, ema1, ema2, _e_hi, _e_lo)
             # Level proximity + S/R flip
             cl_ws = enriched.get("close", 0)
             ws_lvls = sorted(
@@ -2581,6 +2729,13 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                  if isinstance(v, (int, float)) and v > 0
                  and k not in ("prev_high", "prev_low", "prev_close")],
                 key=lambda x: x[1])
+            # Remove PP if it overlaps/nearly overlaps a Camarilla level (0.15% tolerance)
+            _ws_pp = dict(ws_lvls).get("PP", 0)
+            if _ws_pp > 0:
+                _ws_pp_tol = _ws_pp * 0.0015
+                _ws_cam = [v for k, v in ws_lvls if k != "PP"]
+                if any(abs(_ws_pp - cv) <= _ws_pp_tol for cv in _ws_cam):
+                    ws_lvls = [(k, v) for k, v in ws_lvls if k != "PP"]
             all_closed = state["closed_candles"]
             enriched["level_tag"] = ""
             if cl_ws > 0:
@@ -2725,6 +2880,10 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             enriched["strong_score"] = score
             enriched["strong_signal"] = label
             enriched["score_bd"] = bd
+            # Fibonacci golden-level signal (needs full closed list + current candle)
+            all_candles_so_far = state["closed_candles"] + [enriched]
+            enriched["fib_signal"] = camarilla.fib_signal(lv, all_candles_so_far, len(all_candles_so_far) - 1)
+            _fib_vwap_override(enriched)  # L.Signal + VWAP → override fib_signal
             enriched["trade_action"] = _trade_action(enriched)
             return enriched
 
@@ -2854,7 +3013,8 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                                              "reason": "", "trend": "—", "vol_signal": "—",
                                              "buy_pressure": 50, "sell_pressure": 50, "flow": "—",
                                              "level_tag": "", "level_signal": "", "oi_signal": "—",
-                                             "strong_score": 0, "strong_signal": "", "trade_action": ""}
+                                             "strong_score": 0, "strong_signal": "", "trade_action": "",
+                                             "ema_signal": ""}
                     ltp_event = {
                         "type": "ltp", "ltp": price, "zone": zone,
                         "time": ts.strftime("%H:%M:%S"),
@@ -2876,6 +3036,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                         enriched = _ws_enrich_full(candle, commit=True)
                         state["closed_candles"].append(enriched)
                         _live_candle_cache[_cache_key] = list(state["closed_candles"])
+                        print(f"[WS] Candle close {enriched.get('time')} fib_signal={enriched.get('fib_signal','')!r} trade_action={enriched.get('trade_action','')!r}")
                         candle_event = {"type": "candle_close", "candle": enriched}
                         await websocket.send_text(json.dumps(candle_event, default=str))
                 except Exception as e:

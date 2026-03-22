@@ -325,7 +325,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  final cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Trend', 'Zone', 'Signal', 'L.Signal', 'Fib', 'E${vm.ema1}/E${vm.ema2}', 'VWAP', 'EMA', 'Final', 'Action', 'Reason'];
+  final cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Trend', 'Zone', 'Signal', 'L.Signal', 'Fib', 'E${vm.ema1}/E${vm.ema2}', 'VWAP', 'EMA', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -339,7 +339,7 @@ class _StrategyViewState extends State<StrategyView> {
               scrollDirection: Axis.horizontal,
               controller: _hScrollCtrl,
               child: SizedBox(
-                width: 1960,
+                width: 1770,
               child: Column(
                 children: [
                   _tableRow(cells: cols, header: true),
@@ -569,9 +569,7 @@ class _StrategyViewState extends State<StrategyView> {
               _cell(cells[10], 110, header: header),   // EMA Val
               _cell(cells[11], 100, header: header),   // VWAP
               _cell(cells[12], 100, header: header),   // EMA
-              _cell(cells[13], 110, header: header),   // Final
-              _cell(cells[14], 80,  header: header),   // Action
-              SizedBox(width: 200, child: Text(cells[15],
+              SizedBox(width: 200, child: Text(cells[13],
                   style: TextStyle(
                       color: header ? Colors.white70 : Colors.white54,
                       fontSize: header ? 11 : 12,
@@ -626,11 +624,6 @@ class _StrategyViewState extends State<StrategyView> {
             _emaValCell(c.ema1Val, c.ema2Val, 110),
             _vwapCell(c.vwapSignal, 100),
             _emaCell(c.emaSignal, 100),
-            _strongSignalBadge(c.strongSignal, c.strongScore, 110),
-            _tradeActionBadge(() {
-              if (c.strongScore < minScore) return '';
-              return c.tradeAction;
-            }(), 80),
             SizedBox(width: 200, child: Text(c.reason,
                 style: const TextStyle(color: Colors.white54, fontSize: 11),
                 overflow: TextOverflow.ellipsis)),

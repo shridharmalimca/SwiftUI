@@ -16,9 +16,6 @@ class CandleModel {
   final String flow;
   final String levelTag;
   final String levelSignal;
-  final int strongScore;
-  final String strongSignal;
-  final String tradeAction;
   final String oiSignal;
   final int? signalId;
   // Score breakdown: raw pts per factor (+ve = sell, -ve = buy)
@@ -48,9 +45,6 @@ class CandleModel {
     this.flow = '—',
     this.levelTag = '',
     this.levelSignal = '',
-    this.strongScore = 0,
-    this.strongSignal = '',
-    this.tradeAction = '',
     this.oiSignal = '—',
     this.signalId,
     this.scoreBd = const {},
@@ -80,9 +74,6 @@ class CandleModel {
         flow:         j['flow'] ?? '—',
         levelTag:     j['level_tag'] ?? '',
         levelSignal:  j['level_signal'] ?? '',
-        strongScore:  (j['strong_score'] ?? 0).toInt(),
-        strongSignal: j['strong_signal'] ?? '',
-        tradeAction:  j['trade_action'] ?? '',
         oiSignal:     j['oi_signal'] ?? '—',
         signalId:     j['signal_id'],
         scoreBd:      (j['score_bd'] as Map?)?.map((k, v) => MapEntry(k.toString(), (v as num?)?.toInt() ?? 0)) ?? const {},

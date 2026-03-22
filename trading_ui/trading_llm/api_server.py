@@ -1464,70 +1464,6 @@ def _ema_signal(close: float, ema1: float, ema2: float,
     return "Below Band"
 
 
-def _trade_action(candle: dict) -> str:
-    """Derive trade action from Fib signal + VWAP cross-validation.
-    
-    Time rules:
-      - After 15:00 → no new trades
-      - At 15:15    → CLOSE ALL
-
-    Rules (Fib × VWAP):
-      1. Fib Sell  + VWAP BD  → SELL  (strong confirmation)
-      2. Fib Buy   + VWAP BO  → BUY   (strong confirmation)
-      3. Fib Sell  + VWAP BO  → ""    (contradiction — suppress)
-      4. Fib Buy   + VWAP BD  → ""    (contradiction — suppress)
-      5. Fib Buy/Sell + VWAP neutral (Above/Below/Near) → follow Fib
-      6. Fib Continue / empty  → ""   (no fresh action)
-    """
-    # ── Time-based cutoff ─────────────────────────────────────────────
-    t = candle.get("time", "")
-    hhmm = t.split()[-1] if " " in t else t  # "2026-03-19 15:15" → "15:15"
-    if hhmm >= "15:15":
-        return "CLOSE ALL"
-    if hhmm >= "15:00":
-        return ""
-    fib = candle.get("fib_signal", "")
-    vwap = candle.get("vwap_signal", "")
-
-    # Parse Fib direction — only fresh Buy/Sell signals generate actions
-    fib_buy  = "Buy" in fib and "Sell" not in fib and "Continue" not in fib
-    fib_sell = "Sell" in fib and "Buy" not in fib and "Continue" not in fib
-    if not fib_buy and not fib_sell:
-        return ""
-
-    vwap_bo = "BO VWAP" in vwap
-    vwap_bd = "BD VWAP" in vwap
-
-    # ── VWAP + EMA confluence suppression ────────────────────────────
-    ema = candle.get("ema_signal", "")
-    ema_bearish  = "Below" in ema or ema == "In Band"
-    ema_bullish  = "Above" in ema
-
-    # Below EMA / In Band → never Buy; Above EMA → never Sell
-    if ema_bearish and fib_buy:
-        return "SELL"   # flip to SELL — price in/below EMA band
-    if ema_bullish and fib_sell:
-        return ""       # suppress SELL when above EMA
-
-    # ── Cross-validation ────────────────────────────────────────────
-    if fib_sell and vwap_bd:
-        return "SELL"       # Fib Sell confirmed by VWAP breakdown
-    if fib_buy and vwap_bo:
-        return "BUY"        # Fib Buy confirmed by VWAP breakout
-
-    # Contradiction: Fib and VWAP point opposite directions → suppress
-    if fib_buy and vwap_bd:
-        return ""
-    if fib_sell and vwap_bo:
-        return ""
-
-    # VWAP neutral (Above / Below / Near) → trust Fib signal
-    if fib_sell:
-        return "SELL"
-    if fib_buy:
-        return "BUY"
-
-    return ""
 
 
 def _fib_vwap_override(candle: dict) -> None:
@@ -2086,7 +2022,6 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             c["strong_signal"] = label
             c["score_bd"] = bd
             _fib_vwap_override(c)  # L.Signal + VWAP → override fib_signal (after level_signal is set)
-            c["trade_action"] = _trade_action(c)
 
         return {"symbol": sym, "interval": interval, "date": date_str, "candles": candles, "levels": lv.as_dict()}
     except Exception as e:
@@ -2920,7 +2855,6 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             all_candles_so_far = state["closed_candles"] + [enriched]
             enriched["fib_signal"] = camarilla.fib_signal(lv, all_candles_so_far, len(all_candles_so_far) - 1)
             _fib_vwap_override(enriched)  # L.Signal + VWAP → override fib_signal
-            enriched["trade_action"] = _trade_action(enriched)
             return enriched
 
         # ── Send historical candles using _ws_enrich_full ──

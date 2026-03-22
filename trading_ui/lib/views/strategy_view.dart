@@ -59,7 +59,7 @@ class _StrategyViewState extends State<StrategyView> {
           _buildConfigBar(vm),
           _buildStatusBar(vm),
           _buildLevelsRow(vm),
-          Expanded(child: _buildCandleTable(vm, tvm.minScore)),
+          Expanded(child: _buildCandleTable(vm)),
           // Trade messages
           if (tvm.error.isNotEmpty) _buildTradeMsg(tvm.error, true),
           if (tvm.message.isNotEmpty) _buildTradeMsg(tvm.message, false),
@@ -303,7 +303,7 @@ class _StrategyViewState extends State<StrategyView> {
 
   // ── Candle Table ───────────────────────────────────────────────────────────
 
-  Widget _buildCandleTable(StrategyViewModel vm, int minScore) {
+  Widget _buildCandleTable(StrategyViewModel vm) {
     if (vm.loading) {
       return const Center(
           child: CircularProgressIndicator(color: Color(0xFF387ADF)));
@@ -355,7 +355,7 @@ class _StrategyViewState extends State<StrategyView> {
               if (hasLiveCandle && i == 0) {
                 final c = vm.liveCurrentCandle!;
                 return RepaintBoundary(
-                  child: _candleRow(c, isLive: true, minScore: minScore),
+                  child: _candleRow(c, isLive: true),
                 );
               }
               final adjustedI = hasLiveCandle ? i - 1 : i;
@@ -378,7 +378,7 @@ class _StrategyViewState extends State<StrategyView> {
                             border: Border.all(color: const Color(0xFF387ADF), width: 1.5),
                             borderRadius: BorderRadius.circular(2),
                           ) : null,
-                          child: _candleRow(c, highlight: isExpanded || isStep, minScore: minScore),
+                          child: _candleRow(c, highlight: isExpanded || isStep),
                         ),
                       ),
                     ),
@@ -578,7 +578,7 @@ class _StrategyViewState extends State<StrategyView> {
           ),
         );
 
-  Widget _candleRow(CandleModel c, {bool highlight = false, bool isLive = false, int minScore = 0}) {
+  Widget _candleRow(CandleModel c, {bool highlight = false, bool isLive = false}) {
     final sigColor = _signalColor(c.signal);
     final trendIcon = c.trend == 'UP' ? '▲' : c.trend == 'DOWN' ? '▼' : '—';
     final trendColor = c.trend == 'UP'
@@ -629,47 +629,6 @@ class _StrategyViewState extends State<StrategyView> {
                 overflow: TextOverflow.ellipsis)),
           ],
         ),
-    );
-  }
-
-  Widget _strongSignalBadge(String label, int score, double width) {
-    Color bg, fg;
-    if (label.contains('STRONG BUY')) {
-      bg = const Color(0xFF00C897);
-      fg = Colors.white;
-    } else if (label.contains('STRONG SELL')) {
-      bg = const Color(0xFFFF5252);
-      fg = Colors.white;
-    } else if (label.startsWith('BUY')) {
-      bg = const Color(0xFF00C897).withOpacity(0.3);
-      fg = const Color(0xFF00C897);
-    } else if (label.startsWith('SELL')) {
-      bg = const Color(0xFFFF5252).withOpacity(0.3);
-      fg = const Color(0xFFFF5252);
-    } else if (label.contains('WEAK BUY')) {
-      bg = const Color(0xFF00C897).withOpacity(0.1);
-      fg = const Color(0xFF00C897).withOpacity(0.5);
-    } else if (label.contains('WEAK SELL')) {
-      bg = const Color(0xFFFF5252).withOpacity(0.1);
-      fg = const Color(0xFFFF5252).withOpacity(0.5);
-    } else {
-      bg = Colors.white.withOpacity(0.08);
-      fg = Colors.white38;
-    }
-    return SizedBox(
-      width: width,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        decoration: BoxDecoration(
-          color: bg.withOpacity(label.contains('STRONG') ? 0.9 : 0.15),
-          borderRadius: BorderRadius.circular(4),
-          border: Border.all(color: fg.withOpacity(0.4)),
-        ),
-        child: Text(label,
-            style: TextStyle(color: fg, fontSize: 10,
-                fontWeight: label.contains('STRONG') ? FontWeight.bold : FontWeight.w500),
-            overflow: TextOverflow.ellipsis),
-      ),
     );
   }
 
@@ -892,46 +851,6 @@ class _StrategyViewState extends State<StrategyView> {
       child: Text(pattern,
           style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.bold),
           overflow: TextOverflow.ellipsis),
-    );
-  }
-
-  Widget _tradeActionBadge(String action, double width) {
-    if (action.isEmpty) {
-      return SizedBox(width: width);
-    }
-    final isBuy = action == 'BUY';
-    final isSell = action == 'SELL';
-    final isCloseAll = action == 'CLOSE ALL';
-    final isHold = action == 'HOLD';
-    final Color bg, fg;
-    if (isBuy) {
-      bg = const Color(0xFF00C897);
-      fg = Colors.white;
-    } else if (isSell) {
-      bg = const Color(0xFFFF5252);
-      fg = Colors.white;
-    } else if (isCloseAll) {
-      bg = const Color(0xFFFF9800);
-      fg = Colors.white;
-    } else {
-      bg = Colors.white.withOpacity(0.08);
-      fg = Colors.white38;
-    }
-    return SizedBox(
-      width: width,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        decoration: BoxDecoration(
-          color: bg.withOpacity(isHold ? 0.15 : 0.85),
-          borderRadius: BorderRadius.circular(4),
-          border: Border.all(color: fg.withOpacity(0.4)),
-        ),
-        child: Text(action,
-            textAlign: TextAlign.center,
-            style: TextStyle(color: fg, fontSize: 10,
-                fontWeight: (isBuy || isSell) ? FontWeight.bold : FontWeight.w500),
-            overflow: TextOverflow.ellipsis),
-      ),
     );
   }
 

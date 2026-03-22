@@ -1489,6 +1489,10 @@ def _trade_action(candle: dict) -> str:
       4. Fib Buy   + VWAP BD  → ""    (contradiction — suppress)
       5. Fib Buy/Sell + VWAP neutral (Above/Below/Near) → follow Fib
       6. Fib Continue / empty  → ""   (no fresh action)
+
+    Suppression:
+      - Rej Fail(SELL) + Below VWAP + (Below EMA Band | Near EMA) → suppress BUY
+      - Rej Fail(BUY)  + Above VWAP + (Above EMA Band | Near EMA) → suppress SELL
     """
     fib = candle.get("fib_signal", "")
     vwap = candle.get("vwap_signal", "")
@@ -1501,6 +1505,19 @@ def _trade_action(candle: dict) -> str:
 
     vwap_bo = "BO VWAP" in vwap
     vwap_bd = "BD VWAP" in vwap
+
+    # ── Rej Fail + VWAP + EMA confluence suppression ─────────────────
+    ls  = candle.get("level_signal", "")
+    ema = candle.get("ema_signal", "")
+    vwap_bearish = "Below" in vwap or "BD VWAP" in vwap
+    vwap_bullish = "Above" in vwap or "BO VWAP" in vwap
+    ema_bearish  = ema in ("Below Band",) or "Near" in ema
+    ema_bullish  = ema in ("Above Band",) or "Near" in ema
+
+    if "Rej Fail(SELL)" in ls and vwap_bearish and ema_bearish and fib_buy:
+        return ""   # all bearish — suppress BUY
+    if "Rej Fail(BUY)" in ls and vwap_bullish and ema_bullish and fib_sell:
+        return ""   # all bullish — suppress SELL
 
     # ── Cross-validation ────────────────────────────────────────────
     if fib_sell and vwap_bd:
@@ -1553,26 +1570,35 @@ def _fib_vwap_override(candle: dict) -> None:
     vwap_rej_buy = "Rej VWAP" in vwap and "Buy" in vwap
     vwap_rej_sell = "Rej VWAP" in vwap and "Sell" in vwap
 
+    # ── Rej Fail + VWAP + EMA confluence — suppress contradictory overrides
+    ema = candle.get("ema_signal", "")
+    vwap_bear = "Below" in vwap or "BD VWAP" in vwap
+    vwap_bull = "Above" in vwap or "BO VWAP" in vwap
+    ema_bear  = ema in ("Below Band",) or "Near" in ema
+    ema_bull  = ema in ("Above Band",) or "Near" in ema
+    suppress_buy  = "Rej Fail(SELL)" in ls and vwap_bear and ema_bear
+    suppress_sell = "Rej Fail(BUY)" in ls and vwap_bull and ema_bull
+
     # Rule 1: Price above VWAP but broke down a level → Sell
     #         Price below VWAP but broke out a level → Buy
-    if level_bd and (vwap_above or vwap_bo):
+    if level_bd and (vwap_above or vwap_bo) and not suppress_sell:
         candle["fib_signal"] = "\U0001f534 Sell"
-    elif level_bo and (vwap_below or vwap_bd):
+    elif level_bo and (vwap_below or vwap_bd) and not suppress_buy:
         candle["fib_signal"] = "\U0001f7e2 Buy"
     # Rule 2: Near/between — both VWAP and level confirm same direction
-    elif level_bd and vwap_bd:
+    elif level_bd and vwap_bd and not suppress_sell:
         candle["fib_signal"] = "\U0001f534 Sell"
-    elif level_bo and vwap_bo:
+    elif level_bo and vwap_bo and not suppress_buy:
         candle["fib_signal"] = "\U0001f7e2 Buy"
     # Rule 3: VWAP crossover alone → Buy/Sell
-    elif vwap_bo:
+    elif vwap_bo and not suppress_buy:
         candle["fib_signal"] = "\U0001f7e2 Buy"
-    elif vwap_bd:
+    elif vwap_bd and not suppress_sell:
         candle["fib_signal"] = "\U0001f534 Sell"
     # Rule 4: VWAP wick rejection → Buy/Sell
-    elif vwap_rej_buy:
+    elif vwap_rej_buy and not suppress_buy:
         candle["fib_signal"] = "\U0001f7e2 Buy"
-    elif vwap_rej_sell:
+    elif vwap_rej_sell and not suppress_sell:
         candle["fib_signal"] = "\U0001f534 Sell"
 
 

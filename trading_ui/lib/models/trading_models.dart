@@ -24,6 +24,11 @@ class CandleModel {
   // Score breakdown: raw pts per factor (+ve = sell, -ve = buy)
   final Map<String, int> scoreBd;
   final String candlePattern;
+  final String fibSignal;
+  final String vwapSignal;
+  final String emaSignal;
+  final double ema1Val;
+  final double ema2Val;
 
   const CandleModel({
     required this.time,
@@ -50,6 +55,11 @@ class CandleModel {
     this.signalId,
     this.scoreBd = const {},
     this.candlePattern = '',
+    this.fibSignal = '',
+    this.vwapSignal = '',
+    this.emaSignal = '',
+    this.ema1Val = 0,
+    this.ema2Val = 0,
   });
 
   factory CandleModel.fromJson(Map<String, dynamic> j) => CandleModel(
@@ -77,6 +87,11 @@ class CandleModel {
         signalId:     j['signal_id'],
         scoreBd:      (j['score_bd'] as Map?)?.map((k, v) => MapEntry(k.toString(), (v as num?)?.toInt() ?? 0)) ?? const {},
         candlePattern: j['candle_pattern'] ?? '',
+        fibSignal:    j['fib_signal'] ?? '',
+        vwapSignal:   j['vwap_signal'] ?? '',
+        emaSignal:    j['ema_signal'] ?? '',
+        ema1Val:      (j['ema1'] ?? 0).toDouble(),
+        ema2Val:      (j['ema2'] ?? 0).toDouble(),
       );
 }
 

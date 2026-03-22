@@ -325,7 +325,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  const cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Trend', 'Zone', 'Signal', 'L.Signal', 'Fib', 'VWAP', 'EMA', 'Final', 'Action', 'Reason'];
+  const cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Trend', 'Zone', 'Signal', 'L.Signal', 'Fib', 'EMA Val', 'VWAP', 'EMA', 'Final', 'Action', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -339,7 +339,7 @@ class _StrategyViewState extends State<StrategyView> {
               scrollDirection: Axis.horizontal,
               controller: _hScrollCtrl,
               child: SizedBox(
-                width: 1850,
+                width: 1960,
               child: Column(
                 children: [
                   _tableRow(cells: cols, header: true),
@@ -566,11 +566,12 @@ class _StrategyViewState extends State<StrategyView> {
               _cell(cells[7], 80,   header: header),   // Signal
               _cell(cells[8], 170,  header: header),   // L.Signal
               _cell(cells[9], 120,  header: header),   // Fib
-              _cell(cells[10], 100, header: header),   // VWAP
-              _cell(cells[11], 100, header: header),   // EMA
-              _cell(cells[12], 110, header: header),   // Final
-              _cell(cells[13], 80,  header: header),   // Action
-              SizedBox(width: 200, child: Text(cells[14],
+              _cell(cells[10], 110, header: header),   // EMA Val
+              _cell(cells[11], 100, header: header),   // VWAP
+              _cell(cells[12], 100, header: header),   // EMA
+              _cell(cells[13], 110, header: header),   // Final
+              _cell(cells[14], 80,  header: header),   // Action
+              SizedBox(width: 200, child: Text(cells[15],
                   style: TextStyle(
                       color: header ? Colors.white70 : Colors.white54,
                       fontSize: header ? 11 : 12,
@@ -622,6 +623,7 @@ class _StrategyViewState extends State<StrategyView> {
             _bdSignalCell(c.signal, sigColor,     80, c.scoreBd),
             _bdCell(c.levelSignal,               170, c.scoreBd, 'lvl_sig', color: lsColor, bold: c.levelSignal.isNotEmpty),
             _fibCell(c.fibSignal, 120),
+            _emaValCell(c.ema1Val, c.ema2Val, 110),
             _vwapCell(c.vwapSignal, 100),
             _emaCell(c.emaSignal, 100),
             _strongSignalBadge(c.strongSignal, c.strongScore, 110),
@@ -748,6 +750,23 @@ class _StrategyViewState extends State<StrategyView> {
   }
 
   // EMA band position — Above/Below EMA<N>, In Band, Above/Below Band
+  Widget _emaValCell(double ema1, double ema2, double w) {
+    if (ema1 == 0 && ema2 == 0) return SizedBox(width: w);
+    final e1 = ema1.toStringAsFixed(1);
+    final e2 = ema2.toStringAsFixed(1);
+    return SizedBox(
+      width: w,
+      child: RichText(
+        overflow: TextOverflow.ellipsis,
+        text: TextSpan(children: [
+          TextSpan(text: e1, style: const TextStyle(color: Colors.green, fontSize: 10)),
+          const TextSpan(text: ' / ', style: TextStyle(color: Colors.white38, fontSize: 10)),
+          TextSpan(text: e2, style: const TextStyle(color: Colors.red, fontSize: 10)),
+        ]),
+      ),
+    );
+  }
+
   Widget _emaCell(String text, double w) {
     if (text.isEmpty) return SizedBox(width: w);
     final isTouch  = text.contains('EMA') && !text.contains('Band');

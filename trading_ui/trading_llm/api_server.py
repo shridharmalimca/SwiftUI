@@ -1428,8 +1428,10 @@ def _ema_signal(close: float, ema1: float, ema2: float,
                 ema1_period: int, ema2_period: int,
                 high: float = 0, low: float = 0) -> str:
     """EMA band position signal.
-    Returns: Near EMA<short>, Near EMA<long>, In Band, Above Band, Below Band.
-    'Near' = close within 0.02% OR candle high/low touches the EMA.
+    Returns: Above/Below EMA<short>, Above/Below EMA<long>, In Band,
+             Above Band, Below Band.
+    Touch = close within 0.02% OR candle high/low touches the EMA.
+    Direction is based on close vs EMA.
     """
     if ema1 <= 0 or ema2 <= 0 or close <= 0:
         return ""
@@ -1441,18 +1443,19 @@ def _ema_signal(close: float, ema1: float, ema2: float,
     short_v = ema1 if ema1_period <= ema2_period else ema2
     long_v  = ema1 if ema1_period > ema2_period else ema2
 
-    def _near(ema_val: float) -> bool:
+    def _touch(ema_val: float) -> bool:
         if abs(close - ema_val) <= close_thr:
             return True
-        # High or low touched / crossed the EMA
         if high > 0 and low > 0 and low <= ema_val <= high:
             return True
         return False
 
-    if _near(short_v):
-        return "Near EMA%d" % short_p
-    if _near(long_v):
-        return "Near EMA%d" % long_p
+    if _touch(short_v):
+        direction = "Above" if close >= short_v else "Below"
+        return "%s EMA%d" % (direction, short_p)
+    if _touch(long_v):
+        direction = "Above" if close >= long_v else "Below"
+        return "%s EMA%d" % (direction, long_p)
     if lower <= close <= upper:
         return "In Band"
     if close > upper:
@@ -1491,8 +1494,8 @@ def _trade_action(candle: dict) -> str:
     ema = candle.get("ema_signal", "")
     vwap_bearish = "Below" in vwap or "BD VWAP" in vwap or "Sell Rej VWAP" in vwap
     vwap_bullish = "Above" in vwap or "BO VWAP" in vwap or "Buy Rej VWAP" in vwap
-    ema_bearish  = ema in ("Below Band",) or "Near" in ema
-    ema_bullish  = ema in ("Above Band",) or "Near" in ema
+    ema_bearish  = "Below" in ema
+    ema_bullish  = "Above" in ema
 
     if vwap_bearish and ema_bearish and fib_buy:
         return ""   # bearish context — suppress BUY
@@ -1543,8 +1546,8 @@ def _fib_vwap_override(candle: dict) -> None:
     # ── VWAP + EMA confluence — determine suppression ─────────────────
     vwap_bear = "Below" in vwap or "BD VWAP" in vwap or "Sell Rej VWAP" in vwap
     vwap_bull = "Above" in vwap or "BO VWAP" in vwap or "Buy Rej VWAP" in vwap
-    ema_bear  = ema in ("Below Band",) or "Near" in ema
-    ema_bull  = ema in ("Above Band",) or "Near" in ema
+    ema_bear  = "Below" in ema
+    ema_bull  = "Above" in ema
     suppress_buy  = vwap_bear and ema_bear   # bearish context → no Buy
     suppress_sell = vwap_bull and ema_bull    # bullish context → no Sell
 

@@ -15,10 +15,13 @@ class StrategyView extends StatefulWidget {
 class _StrategyViewState extends State<StrategyView> {
   final _symbolCtrl = TextEditingController(text: 'NIFTY');
   final _tpCtrl = TextEditingController(text: '20');
-  final _slCtrl = TextEditingController(text: '20');
+  final _slCtrl = TextEditingController(text: '12');
   final _lotsCtrl = TextEditingController(text: '1');
   final _minScoreCtrl = TextEditingController(text: '50');
   int? _expandedIdx;
+  final _hScrollCtrl = ScrollController();
+  final _ema1Ctrl = TextEditingController(text: '5');
+  final _ema2Ctrl = TextEditingController(text: '15');
 
   @override
   void dispose() {
@@ -27,6 +30,9 @@ class _StrategyViewState extends State<StrategyView> {
     _slCtrl.dispose();
     _lotsCtrl.dispose();
     _minScoreCtrl.dispose();
+    _hScrollCtrl.dispose();
+    _ema1Ctrl.dispose();
+    _ema2Ctrl.dispose();
     super.dispose();
   }
 
@@ -122,6 +128,29 @@ class _StrategyViewState extends State<StrategyView> {
               label: 'Interval',
               onChanged: (v) => vm.setInterval(v!),
               display: (v) => '${v}m',
+            ),
+            const SizedBox(width: 8),
+            // EMA periods
+            SizedBox(
+              width: 52,
+              child: TextField(
+                controller: _ema1Ctrl,
+                style: const TextStyle(color: Colors.white, fontSize: 14),
+                decoration: _inputDeco('EMA1'),
+                keyboardType: TextInputType.number,
+                onSubmitted: (v) { final n = int.tryParse(v); if (n != null && n > 0) vm.setEma1(n); },
+              ),
+            ),
+            const SizedBox(width: 4),
+            SizedBox(
+              width: 52,
+              child: TextField(
+                controller: _ema2Ctrl,
+                style: const TextStyle(color: Colors.white, fontSize: 14),
+                decoration: _inputDeco('EMA2'),
+                keyboardType: TextInputType.number,
+                onSubmitted: (v) { final n = int.tryParse(v); if (n != null && n > 0) vm.setEma2(n); },
+              ),
             ),
             const SizedBox(width: 8),
             // Date picker for historical candles
@@ -296,24 +325,38 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  const cols = ['Time', 'Close', 'Buy%', 'Sell%', 'Pattern', 'Vol', 'Flow', 'Level', 'OI Activity', 'Trend', 'Zone', 'Signal', 'L.Signal', 'Final', 'Action', 'Reason'];
+  const cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Trend', 'Zone', 'Signal', 'L.Signal', 'Fib', 'VWAP', 'EMA', 'Final', 'Action', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
         if (vm.liveActive && vm.ltp > 0) _buildLiveCandle(vm),
-        // Header
-        _tableRow(cells: cols, header: true),
-        const Divider(height: 1, color: Color(0xFF2D3561)),
-        // Rows (newest first, tappable to expand)
+        // Scrollable header + rows
         Expanded(
-          child: ListView.builder(
+          child: Scrollbar(
+            controller: _hScrollCtrl,
+            thumbVisibility: true,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              controller: _hScrollCtrl,
+              child: SizedBox(
+                width: 1850,
+              child: Column(
+                children: [
+                  _tableRow(cells: cols, header: true),
+                  const Divider(height: 1, color: Color(0xFF2D3561)),
+                  Expanded(
+                    child: ListView.builder(
+            addAutomaticKeepAlives: false,
+            addRepaintBoundaries: true,
             itemCount: vm.candles.length + (vm.liveActive && vm.liveCurrentCandle != null ? 1 : 0),
             itemBuilder: (_, i) {
               final hasLiveCandle = vm.liveActive && vm.liveCurrentCandle != null;
               // First row is the live forming candle
               if (hasLiveCandle && i == 0) {
                 final c = vm.liveCurrentCandle!;
-                return _candleRow(c, isLive: true, minScore: minScore);
+                return RepaintBoundary(
+                  child: _candleRow(c, isLive: true, minScore: minScore),
+                );
               }
               final adjustedI = hasLiveCandle ? i - 1 : i;
               final realIdx = vm.candles.length - 1 - adjustedI;
@@ -321,27 +364,35 @@ class _StrategyViewState extends State<StrategyView> {
               final isExpanded = _expandedIdx == realIdx;
               final isStep = vm.stepperActive && realIdx == vm.stepIndex;
               final isFuture = vm.stepperActive && realIdx > vm.stepIndex && vm.stepIndex >= 0;
-              return Column(
-                children: [
-                  Opacity(
-                    opacity: isFuture ? 0.25 : 1.0,
-                    child: InkWell(
-                      onTap: c.reason.isNotEmpty
-                          ? () => setState(() => _expandedIdx = isExpanded ? null : realIdx)
-                          : null,
-                      child: Container(
-                        decoration: isStep ? BoxDecoration(
-                          border: Border.all(color: const Color(0xFF387ADF), width: 1.5),
-                          borderRadius: BorderRadius.circular(2),
-                        ) : null,
-                        child: _candleRow(c, highlight: isExpanded || isStep, minScore: minScore),
+              return RepaintBoundary(
+                child: Column(
+                  children: [
+                    Opacity(
+                      opacity: isFuture ? 0.25 : 1.0,
+                      child: InkWell(
+                        onTap: c.reason.isNotEmpty
+                            ? () => setState(() => _expandedIdx = isExpanded ? null : realIdx)
+                            : null,
+                        child: Container(
+                          decoration: isStep ? BoxDecoration(
+                            border: Border.all(color: const Color(0xFF387ADF), width: 1.5),
+                            borderRadius: BorderRadius.circular(2),
+                          ) : null,
+                          child: _candleRow(c, highlight: isExpanded || isStep, minScore: minScore),
+                        ),
                       ),
                     ),
-                  ),
-                  if (isExpanded) _buildCandleDetail(c),
-                ],
+                    if (isExpanded) _buildCandleDetail(c),
+                  ],
+                ),
               );
             },
+          ),
+        ),
+                ],
+              ),
+            ),
+          ),
           ),
         ),
       ],
@@ -500,37 +551,33 @@ class _StrategyViewState extends State<StrategyView> {
         child: Text(label, style: const TextStyle(fontSize: 11)),
       );
 
-  Widget _tableRow({required List<String> cells, bool header = false}) => SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Container(
+  Widget _tableRow({required List<String> cells, bool header = false}) => Container(
           color: header ? const Color(0xFF0F0F23) : Colors.transparent,
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           child: Row(
             children: [
               _cell(cells[0], 130,  header: header),   // Time
               _cell(cells[1], 72,   header: header),   // Close
-              _cell(cells[2], 58,   header: header),   // Buy%
-              _cell(cells[3], 58,   header: header),   // Sell%
-              _cell(cells[4], 150,  header: header),   // Pattern
-              _cell(cells[5], 120,  header: header),   // Vol
-              _cell(cells[6], 140,  header: header),   // Flow
-              _cell(cells[7], 150,  header: header),   // Level
-              _cell(cells[8], 150,  header: header),   // OI Activity
-              _cell(cells[9], 65,   header: header),   // Trend
-              _cell(cells[10], 120, header: header),   // Zone
-              _cell(cells[11], 80,  header: header),   // Signal
-              _cell(cells[12], 170, header: header),   // L.Signal
-              _cell(cells[13], 110, header: header),   // Final
-              _cell(cells[14], 80,  header: header),   // Action
-              SizedBox(width: 200, child: Text(cells[15],
+              _cell(cells[2], 120,  header: header),   // Vol
+              _cell(cells[3], 150,  header: header),   // Level
+              _cell(cells[4], 150,  header: header),   // OI Activity
+              _cell(cells[5], 65,   header: header),   // Trend
+              _cell(cells[6], 120,  header: header),   // Zone
+              _cell(cells[7], 80,   header: header),   // Signal
+              _cell(cells[8], 170,  header: header),   // L.Signal
+              _cell(cells[9], 120,  header: header),   // Fib
+              _cell(cells[10], 100, header: header),   // VWAP
+              _cell(cells[11], 100, header: header),   // EMA
+              _cell(cells[12], 110, header: header),   // Final
+              _cell(cells[13], 80,  header: header),   // Action
+              SizedBox(width: 200, child: Text(cells[14],
                   style: TextStyle(
                       color: header ? Colors.white70 : Colors.white54,
                       fontSize: header ? 11 : 12,
                       fontWeight: header ? FontWeight.bold : FontWeight.normal))),
             ],
           ),
-        ),
-      );
+        );
 
   Widget _candleRow(CandleModel c, {bool highlight = false, bool isLive = false, int minScore = 0}) {
     final sigColor = _signalColor(c.signal);
@@ -547,25 +594,6 @@ class _StrategyViewState extends State<StrategyView> {
             : c.volSignal.contains('LOW')
                 ? Colors.white24
                 : Colors.white38;
-    final buyColor = c.buyPressure >= 60
-        ? const Color(0xFF00C897)
-        : c.buyPressure >= 40
-            ? Colors.white54
-            : const Color(0xFFFF5252);
-    final sellColor = c.sellPressure >= 60
-        ? const Color(0xFFFF5252)
-        : c.sellPressure >= 40
-            ? Colors.white54
-            : const Color(0xFF00C897);
-    final flowColor = c.flow.contains('CONT ↑') || c.flow.contains('REV ↑')
-        ? const Color(0xFF00C897)
-        : c.flow.contains('CONT ↓') || c.flow.contains('REV ↓')
-            ? const Color(0xFFFF5252)
-            : c.flow.contains('PULL')
-                ? Colors.orange
-                : c.flow.contains('INSIDE')
-                    ? const Color(0xFF387ADF)
-                    : Colors.white38;
     final oiColor = c.oiSignal.contains('Long Build') || c.oiSignal.contains('Short Cover')
         ? const Color(0xFF00C897)
         : c.oiSignal.contains('Short Build') || c.oiSignal.contains('Long Unwind')
@@ -576,9 +604,7 @@ class _StrategyViewState extends State<StrategyView> {
         : c.levelSignal.contains('BUY') || c.levelSignal.contains('Breakout')
             ? const Color(0xFF00C897)
             : Colors.white54;
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Container(
+    return Container(
         decoration: BoxDecoration(
           color: highlight ? const Color(0xFF16213E) : Colors.transparent,
           border: Border(bottom: BorderSide(color: const Color(0xFF2D3561).withOpacity(0.3))),
@@ -588,25 +614,26 @@ class _StrategyViewState extends State<StrategyView> {
           children: [
             _cell(isLive ? '🔄 ${c.time}' : c.time, 130, color: isLive ? const Color(0xFF00C897) : null),
             _cell(c.close.toStringAsFixed(2),    72, bold: true),
-            _bdCell('${c.buyPressure}%',         58, c.scoreBd, 'pressure', color: buyColor, bold: c.buyPressure >= 60),
-            _cell('${c.sellPressure}%',          58, color: sellColor, bold: c.sellPressure >= 60),
-            _patternCell(c.candlePattern,        150),
-            _bdCell(c.volSignal,                 120, c.scoreBd, 'volume', color: volColor),
-            _bdCell(c.flow,                      140, c.scoreBd, 'flow', color: flowColor, bold: !c.flow.contains('—')),
+            _bdCell(c.volSignal != '—' ? c.volSignal : c.volume > 0 ? _fmtVol(c.volume) : '—', 120, c.scoreBd, 'volume', color: volColor),
             _bdCell2(c.levelTag,                 150, c.scoreBd, 'lvl_brk', 'flip', color: c.levelTag.contains('Fresh') ? const Color(0xFF00C897) : c.levelTag.contains('Flip') ? Colors.amber : c.levelTag.contains('Weak') ? const Color(0xFFFF5252) : Colors.white54, bold: c.levelTag.isNotEmpty),
             _bdCell(c.oiSignal,                  150, c.scoreBd, 'oi', color: oiColor, bold: !c.oiSignal.contains('—')),
             _bdTrendCell(trendIcon, trendColor,   65, c.scoreBd),
             _bdZoneCell(c.zone,                  120, c.scoreBd),
             _bdSignalCell(c.signal, sigColor,     80, c.scoreBd),
             _bdCell(c.levelSignal,               170, c.scoreBd, 'lvl_sig', color: lsColor, bold: c.levelSignal.isNotEmpty),
+            _fibCell(c.fibSignal, 120),
+            _vwapCell(c.vwapSignal, 100),
+            _emaCell(c.emaSignal, 100),
             _strongSignalBadge(c.strongSignal, c.strongScore, 110),
-            _tradeActionBadge(c.strongScore >= minScore ? c.tradeAction : '', 80),
+            _tradeActionBadge(() {
+              if (c.strongScore < minScore) return '';
+              return c.tradeAction;
+            }(), 80),
             SizedBox(width: 200, child: Text(c.reason,
                 style: const TextStyle(color: Colors.white54, fontSize: 11),
                 overflow: TextOverflow.ellipsis)),
           ],
         ),
-      ),
     );
   }
 
@@ -646,6 +673,116 @@ class _StrategyViewState extends State<StrategyView> {
         child: Text(label,
             style: TextStyle(color: fg, fontSize: 10,
                 fontWeight: label.contains('STRONG') ? FontWeight.bold : FontWeight.w500),
+            overflow: TextOverflow.ellipsis),
+      ),
+    );
+  }
+
+  // Fibonacci golden-level signal badge — only show actual Buy/Sell signals
+  Widget _fibCell(String text, double w) {
+    if (text.isEmpty) return SizedBox(width: w);
+    final isCont  = text.contains('Continue');
+    final isConsol= text.contains('Consolidation');
+    // Show only actual Buy/Sell/Flip signals, hide Continue & Consolidation
+    if (isCont || isConsol) return SizedBox(width: w);
+    final isBuy   = text.contains('Buy');
+    final isFlip  = text.contains('Flip');
+    final Color fg = isBuy
+            ? const Color(0xFF00C897)
+            : const Color(0xFFFF5252);
+    final double alpha = isFlip ? 0.25 : 0.12;
+    return SizedBox(
+      width: w,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+        decoration: BoxDecoration(
+          color: fg.withValues(alpha: alpha),
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(color: fg.withValues(alpha: isFlip ? 0.8 : 0.5)),
+        ),
+        child: Text(text,
+            style: TextStyle(color: fg, fontSize: 10,
+                fontWeight: isFlip ? FontWeight.bold : FontWeight.w500),
+            overflow: TextOverflow.ellipsis),
+      ),
+    );
+  }
+
+  // VWAP signal badge — breakout / breakdown / near / above / below
+  Widget _vwapCell(String text, double w) {
+    if (text.isEmpty) return SizedBox(width: w);
+    final isBo   = text.contains('BO');
+    final isBd   = text.contains('BD');
+    final isNear  = text.contains('Near');
+    final isAbove = text == 'Above';
+    final isBelow = text == 'Below';
+    // Subdued text for mere position (Above/Below)
+    if (isAbove || isBelow) {
+      return SizedBox(
+        width: w,
+        child: Text(text,
+            style: TextStyle(color: isAbove ? Colors.green.shade300 : Colors.red.shade300,
+                fontSize: 10),
+            overflow: TextOverflow.ellipsis),
+      );
+    }
+    final Color fg = isBo
+        ? const Color(0xFF00C897)
+        : isBd
+            ? const Color(0xFFFF5252)
+            : const Color(0xFFFFD740);
+    return SizedBox(
+      width: w,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+        decoration: BoxDecoration(
+          color: fg.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(color: fg.withValues(alpha: 0.5)),
+        ),
+        child: Text(text,
+            style: TextStyle(color: fg, fontSize: 10, fontWeight: FontWeight.w500),
+            overflow: TextOverflow.ellipsis),
+      ),
+    );
+  }
+
+  // EMA band position — Above/Below EMA<N>, In Band, Above/Below Band
+  Widget _emaCell(String text, double w) {
+    if (text.isEmpty) return SizedBox(width: w);
+    final isTouch  = text.contains('EMA') && !text.contains('Band');
+    final isInBand = text == 'In Band';
+    final isAboveBand = text == 'Above Band';
+    final isBelowBand = text == 'Below Band';
+    final isAboveEma = isTouch && text.startsWith('Above');
+    final isBelowEma = isTouch && text.startsWith('Below');
+    if (isAboveBand || isBelowBand) {
+      return SizedBox(
+        width: w,
+        child: Text(text,
+            style: TextStyle(color: isAboveBand ? Colors.green.shade300 : Colors.red.shade300,
+                fontSize: 10),
+            overflow: TextOverflow.ellipsis),
+      );
+    }
+    final Color fg = isAboveEma
+        ? const Color(0xFF66BB6A)   // green for above EMA touch
+        : isBelowEma
+            ? const Color(0xFFEF5350)  // red for below EMA touch
+            : isInBand
+                ? const Color(0xFF64B5F6)
+                : Colors.white38;
+    return SizedBox(
+      width: w,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+        decoration: BoxDecoration(
+          color: fg.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(color: fg.withValues(alpha: 0.5)),
+        ),
+        child: Text(text,
+            style: TextStyle(color: fg, fontSize: 10, fontWeight: FontWeight.w500),
             overflow: TextOverflow.ellipsis),
       ),
     );
@@ -780,6 +917,12 @@ class _StrategyViewState extends State<StrategyView> {
             overflow: TextOverflow.ellipsis),
       ),
     );
+  }
+
+  String _fmtVol(int v) {
+    if (v >= 1000000) return '${(v / 1000000).toStringAsFixed(1)}M';
+    if (v >= 1000) return '${(v ~/ 1000)}K';
+    return '$v';
   }
 
   Widget _cell(String text, double width, {bool header = false, Color? color, bool bold = false}) =>
@@ -938,7 +1081,7 @@ class _StrategyViewState extends State<StrategyView> {
             const SizedBox(width: 10),
             // SL%
             _tradeField('SL%', _slCtrl, 50,
-                (v) => tvm.setSlPct(double.tryParse(v) ?? 30)),
+                (v) => tvm.setSlPct(double.tryParse(v) ?? 12)),
             const SizedBox(width: 10),
             // Min Score
             _tradeField('Min Score', _minScoreCtrl, 65,
@@ -1211,6 +1354,37 @@ class _StrategyViewState extends State<StrategyView> {
             child: Text(
               'P&L: ${vm.stepTotalPnl >= 0 ? "+" : ""}₹${vm.stepTotalPnl.toStringAsFixed(0)}',
               style: TextStyle(color: pnlColor, fontSize: 11, fontWeight: FontWeight.bold),
+            ),
+          ),
+          const SizedBox(width: 8),
+          // Export Session button
+          InkWell(
+            onTap: vm.sessionExporting || vm.stepTrades.isEmpty ? null : () async {
+              final path = await vm.exportSession();
+              if (path.isNotEmpty && mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                  backgroundColor: const Color(0xFF1E2A4A),
+                  duration: const Duration(seconds: 5),
+                  content: Row(children: [
+                    const Text('💾 Saved: ', style: TextStyle(color: Colors.white70, fontSize: 11)),
+                    Expanded(child: Text(path,
+                        style: const TextStyle(color: Color(0xFF00C897), fontSize: 10),
+                        overflow: TextOverflow.ellipsis)),
+                  ]),
+                ));
+              }
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.teal.withOpacity(0.15),
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(color: Colors.teal.withOpacity(0.4)),
+              ),
+              child: vm.sessionExporting
+                  ? const SizedBox(width: 10, height: 10,
+                      child: CircularProgressIndicator(strokeWidth: 1.5, color: Colors.teal))
+                  : const Text('💾 Export', style: TextStyle(color: Colors.teal, fontSize: 10, fontWeight: FontWeight.bold)),
             ),
           ),
         ],

@@ -1429,43 +1429,24 @@ def _ema_signal(close: float, ema1: float, ema2: float,
                 high: float = 0, low: float = 0) -> str:
     """EMA band position signal.
     Returns: Near EMA<short>, Near EMA<long>, In Band, Above Band, Below Band.
-    'Near' = close touches (0.02%), wick approaches (0.05%), or wick crosses
-    and bounces back (cross < 35% of candle range).
+    'Near' = close within 0.02% OR candle high/low touches the EMA.
     """
     if ema1 <= 0 or ema2 <= 0 or close <= 0:
         return ""
     upper = max(ema1, ema2)
     lower = min(ema1, ema2)
     close_thr = close * 0.0002   # 0.02% — close proximity
-    wick_thr  = close * 0.0005   # 0.05% — wick approach (no cross)
     short_p = min(ema1_period, ema2_period)
     long_p  = max(ema1_period, ema2_period)
     short_v = ema1 if ema1_period <= ema2_period else ema2
     long_v  = ema1 if ema1_period > ema2_period else ema2
 
     def _near(ema_val: float) -> bool:
-        # 1) Close proximity
         if abs(close - ema_val) <= close_thr:
             return True
-        if high <= 0 or low <= 0:
-            return False
-        rng = high - low
-        if rng <= 0:
-            return False
-        if close > ema_val:
-            # Wick approach from above: low approached EMA without crossing
-            if low >= ema_val and abs(low - ema_val) <= wick_thr:
-                return True
-            # Wick cross + bounce: low went below EMA, but cross < 35% of range
-            if low < ema_val and (ema_val - low) / rng < 0.35:
-                return True
-        else:
-            # Wick approach from below: high approached EMA without crossing
-            if high <= ema_val and abs(high - ema_val) <= wick_thr:
-                return True
-            # Wick cross + bounce: high went above EMA, but cross < 35% of range
-            if high > ema_val and (high - ema_val) / rng < 0.35:
-                return True
+        # High or low touched / crossed the EMA
+        if high > 0 and low > 0 and low <= ema_val <= high:
+            return True
         return False
 
     if _near(short_v):

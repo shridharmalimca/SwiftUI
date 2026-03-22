@@ -1450,14 +1450,15 @@ def _ema_signal(close: float, ema1: float, ema2: float,
             return True
         return False
 
+    # Check In Band first — close between both EMAs
+    if lower <= close <= upper:
+        return "In Band"
     if _touch(short_v):
         direction = "Above" if close >= short_v else "Below"
         return "%s EMA%d" % (direction, short_p)
     if _touch(long_v):
         direction = "Above" if close >= long_v else "Below"
         return "%s EMA%d" % (direction, long_p)
-    if lower <= close <= upper:
-        return "In Band"
     if close > upper:
         return "Above Band"
     return "Below Band"

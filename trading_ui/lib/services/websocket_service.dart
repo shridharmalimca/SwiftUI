@@ -17,6 +17,8 @@ class WebSocketService {
   String? _lastSymbol;
   String  _lastExchange = 'NFO';
   int     _lastInterval = 15;
+  int     _lastEma1     = 5;
+  int     _lastEma2     = 15;
   int     _reconnectAttempts = 0;
   Timer?  _reconnectTimer;
   static const _maxReconnectAttempts = 5;
@@ -33,19 +35,21 @@ class WebSocketService {
 
   void setPort(int port) => _port = port;
 
-  void connect(String symbol, {String exchange = 'NFO', int interval = 15}) {
+  void connect(String symbol, {String exchange = 'NFO', int interval = 15, int ema1 = 5, int ema2 = 15}) {
     _lastSymbol   = symbol;
     _lastExchange = exchange;
     _lastInterval = interval;
+    _lastEma1     = ema1;
+    _lastEma2     = ema2;
     _reconnectAttempts = 0;
     _reconnectTimer?.cancel();
-    _doConnect(symbol, exchange: exchange, interval: interval);
+    _doConnect(symbol, exchange: exchange, interval: interval, ema1: ema1, ema2: ema2);
   }
 
-  void _doConnect(String symbol, {String exchange = 'NFO', int interval = 15}) {
+  void _doConnect(String symbol, {String exchange = 'NFO', int interval = 15, int ema1 = 5, int ema2 = 15}) {
     disconnect(shouldReconnect: false);
     final uri = Uri.parse(
-        'ws://127.0.0.1:$_port/ws/live/$symbol?exchange=$exchange&interval=$interval');
+        'ws://127.0.0.1:$_port/ws/live/$symbol?exchange=$exchange&interval=$interval&ema1=$ema1&ema2=$ema2');
     try {
       final ch = WebSocketChannel.connect(uri);
       _channel = ch;
@@ -87,7 +91,7 @@ class WebSocketService {
     _reconnectTimer?.cancel();
     _reconnectTimer = Timer(delay, () {
       if (_lastSymbol != null && _channel == null) {
-        _doConnect(_lastSymbol!, exchange: _lastExchange, interval: _lastInterval);
+        _doConnect(_lastSymbol!, exchange: _lastExchange, interval: _lastInterval, ema1: _lastEma1, ema2: _lastEma2);
       }
     });
   }

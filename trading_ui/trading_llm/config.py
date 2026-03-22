@@ -6,7 +6,7 @@ KITE_API_SECRET = "t88uhzr7mj9w5a6hcolg05go1yafs9rw"
 
 # Access token — filled automatically after first login (see kite_auth.py).
 # Leave empty ("") and the app will open the login page for you.
-KITE_ACCESS_TOKEN = ""
+KITE_ACCESS_TOKEN = "Vxt2905A3V49GWFnck3dTnLs1fHFZyI3"
 
 # Ollama settings
 OLLAMA_HOST = "http://localhost:11434"

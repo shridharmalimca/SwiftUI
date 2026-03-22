@@ -61,19 +61,28 @@ class MainShell extends StatefulWidget {
   State<MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends State<MainShell> with SingleTickerProviderStateMixin {
+class _MainShellState extends State<MainShell> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late TabController _tabs;
 
   @override
   void initState() {
     super.initState();
     _tabs = TabController(length: 2, vsync: this);
+    WidgetsBinding.instance.addObserver(this);
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _tabs.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final vm = context.read<StrategyViewModel>();
+    // Pause UI updates when window loses focus; resume on regain
+    vm.setPaused(state != AppLifecycleState.resumed);
   }
 
   @override

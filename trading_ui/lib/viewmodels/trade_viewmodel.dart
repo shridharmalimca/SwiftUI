@@ -15,7 +15,7 @@ class TradeViewModel extends ChangeNotifier {
   int _otmLevel = 3;
   int _lots = 1;
   double _tpPct = 20.0;
-  double _slPct = 20.0;
+  double _slPct = 12.0;
   int _minScore = 50;
   bool _closeOnOpposite = false;
 

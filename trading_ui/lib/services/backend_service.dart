@@ -15,17 +15,21 @@ class BackendService {
   int get port => _port;
 
   /// Start uvicorn on the first available port (tries 8000-8020).
+  /// Always kills any existing server to ensure latest code runs.
   Future<bool> start() async {
     if (_running) return true;
     _running = false;
 
-    // First check if our server is already running on any port
+    // Kill any existing server so we always run fresh code
     for (int p = 8000; p <= 8020; p++) {
       if (await _isPortOpen(p) && await _isOurServer(p)) {
-        debugPrint('[BackendService] Found our server on port $p');
-        _port = p;
-        _running = true;
-        return true;
+        debugPrint('[BackendService] Killing old server on port $p');
+        await _killServerOnPort(p);
+        // Wait for port to free up
+        for (int w = 0; w < 10; w++) {
+          await Future.delayed(const Duration(milliseconds: 300));
+          if (!await _isPortOpen(p)) break;
+        }
       }
     }
 
@@ -123,6 +127,37 @@ class BackendService {
     _process?.kill();
     _process = null;
     _running = false;
+  }
+
+  /// Kill any process listening on the given port (uses lsof + kill).
+  /// Only kills Python processes; skips our own PID.
+  Future<void> _killServerOnPort(int port) async {
+    try {
+      final ownPid = pid;
+      // Get PIDs with process names — filter for python only
+      final result = await Process.run('lsof', ['-ti', 'tcp:$port']);
+      if (result.exitCode == 0) {
+        final pids = (result.stdout as String)
+            .split('\n')
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .toSet();
+        for (final p in pids) {
+          if (p == '$ownPid') continue;
+          // Verify it's a python process before killing
+          final ps = await Process.run('ps', ['-p', p, '-o', 'comm=']);
+          final comm = (ps.stdout as String).trim().toLowerCase();
+          if (!comm.contains('python')) {
+            debugPrint('[BackendService] Skipping non-python PID $p ($comm)');
+            continue;
+          }
+          debugPrint('[BackendService] Killing python PID $p on port $port');
+          await Process.run('kill', ['-9', p]);
+        }
+      }
+    } catch (e) {
+      debugPrint('[BackendService] _killServerOnPort error: $e');
+    }
   }
 
   String _tradingLlmDir() {

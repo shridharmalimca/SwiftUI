@@ -1780,17 +1780,16 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
                             c["vwap_signal"] = "\U0001f534 Sell Rej VWAP"
 
         # ── Dual EMA computation (seeded from previous day's candles) ──
-        _ema_seed = max(ema1, ema2)
         _seed_closes = []
         try:
-            # Fetch previous trading day candles for EMA warm-up
-            _prev_from = target_date - datetime.timedelta(days=5)
+            # Fetch previous trading days candles for EMA warm-up
+            _prev_from = target_date - datetime.timedelta(days=10)
             _prev_raw = kite.historical_data(
                 tok, _prev_from.strftime("%Y-%m-%d"),
                 (target_date - datetime.timedelta(days=1)).strftime("%Y-%m-%d"),
                 "%dminute" % interval)
-            # Take the last N closes (N = max EMA period)
-            _seed_closes = [c["close"] for c in _prev_raw][-_ema_seed:]
+            # Use ALL previous closes so EMA converges to true value
+            _seed_closes = [c["close"] for c in _prev_raw]
         except Exception:
             pass  # fallback: start EMA from first candle of the day
 
@@ -2551,16 +2550,16 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                  "vol_at_candle_start": 0, "vwap_cum_tp_vol": 0, "vwap_cum_vol": 0,
                  "ema1_val": 0.0, "ema2_val": 0.0, "ema_count": 0}
 
-        # Seed EMA from previous day's candles for warm start
+        # Seed EMA from previous days' candles for warm start
         try:
-            _ema_seed = max(ema1, ema2)
-            _prev_from = datetime.date.today() - datetime.timedelta(days=5)
+            _prev_from = datetime.date.today() - datetime.timedelta(days=10)
             _prev_to = datetime.date.today() - datetime.timedelta(days=1)
             _prev_raw = kite.historical_data(
                 tok, _prev_from.strftime("%Y-%m-%d"),
                 _prev_to.strftime("%Y-%m-%d"),
                 "%dminute" % interval)
-            _seed_closes = [c["close"] for c in _prev_raw][-_ema_seed:]
+            # Use ALL previous closes so EMA converges to true value
+            _seed_closes = [c["close"] for c in _prev_raw]
             if _seed_closes:
                 _sm1 = 2 / (ema1 + 1)
                 _sm2 = 2 / (ema2 + 1)

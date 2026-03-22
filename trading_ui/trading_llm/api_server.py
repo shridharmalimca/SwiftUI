@@ -1550,15 +1550,33 @@ def _fib_vwap_override(candle: dict) -> None:
     Rule 3 — VWAP BO/BD alone → Buy/Sell
     Rule 4 — VWAP wick rejection → Buy/Sell
 
-    Only applies when fib_signal is empty or Continue (doesn't override fresh signals).
+    Suppression — Rej Fail + VWAP + EMA all oppose a direction:
+      Rej Fail(SELL) + Below VWAP + (Below Band|Near EMA) → no Buy allowed
+      Rej Fail(BUY)  + Above VWAP + (Above Band|Near EMA) → no Sell allowed
+    This suppression applies to BOTH fresh fib signals AND override rules.
     """
     fib = candle.get("fib_signal", "")
     ls = candle.get("level_signal", "")
     vwap = candle.get("vwap_signal", "")
+    ema = candle.get("ema_signal", "")
 
-    # Only override if fib has no fresh Buy/Sell signal
+    # ── Rej Fail + VWAP + EMA confluence — determine suppression ─────
+    vwap_bear = "Below" in vwap or "BD VWAP" in vwap
+    vwap_bull = "Above" in vwap or "BO VWAP" in vwap
+    ema_bear  = ema in ("Below Band",) or "Near" in ema
+    ema_bull  = ema in ("Above Band",) or "Near" in ema
+    suppress_buy  = "Rej Fail(SELL)" in ls and vwap_bear and ema_bear
+    suppress_sell = "Rej Fail(BUY)" in ls and vwap_bull and ema_bull
+
+    # ── Suppress fresh fib signals that contradict the confluence ─────
     has_fresh = ("Buy" in fib or "Sell" in fib) and "Continue" not in fib
     if has_fresh:
+        fib_is_buy  = "Buy" in fib and "Sell" not in fib
+        fib_is_sell = "Sell" in fib and "Buy" not in fib
+        if fib_is_buy and suppress_buy:
+            candle["fib_signal"] = ""   # wipe contradictory Buy
+        if fib_is_sell and suppress_sell:
+            candle["fib_signal"] = ""   # wipe contradictory Sell
         return
 
     level_bd = "Breakdown" in ls and "False" not in ls
@@ -1569,15 +1587,6 @@ def _fib_vwap_override(candle: dict) -> None:
     vwap_bo = "BO VWAP" in vwap
     vwap_rej_buy = "Rej VWAP" in vwap and "Buy" in vwap
     vwap_rej_sell = "Rej VWAP" in vwap and "Sell" in vwap
-
-    # ── Rej Fail + VWAP + EMA confluence — suppress contradictory overrides
-    ema = candle.get("ema_signal", "")
-    vwap_bear = "Below" in vwap or "BD VWAP" in vwap
-    vwap_bull = "Above" in vwap or "BO VWAP" in vwap
-    ema_bear  = ema in ("Below Band",) or "Near" in ema
-    ema_bull  = ema in ("Above Band",) or "Near" in ema
-    suppress_buy  = "Rej Fail(SELL)" in ls and vwap_bear and ema_bear
-    suppress_sell = "Rej Fail(BUY)" in ls and vwap_bull and ema_bull
 
     # Rule 1: Price above VWAP but broke down a level → Sell
     #         Price below VWAP but broke out a level → Buy

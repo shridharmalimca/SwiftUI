@@ -1504,14 +1504,28 @@ def _trade_action(candle: dict) -> str:
     ema_bearish  = "Below" in ema
     ema_bullish  = "Above" in ema
 
-    # Bearish VWAP + Bearish EMA → suppress BUY
-    # Bullish VWAP + Bearish EMA → suppress BUY (contradiction)
-    if ema_bearish and fib_buy:
-        return ""
-    # Bullish VWAP + Bullish EMA → suppress SELL
-    # Bearish VWAP + Bullish EMA → suppress SELL (contradiction)
-    if ema_bullish and fib_sell:
-        return ""
+    # Check if VWAP and EMA are close to each other (clustered)
+    _vwap_val = candle.get("vwap", 0) or 0
+    _ema1_val = candle.get("ema1", 0) or 0
+    _ema2_val = candle.get("ema2", 0) or 0
+    _close = candle.get("close", 0) or 1
+    _vwap_ema_close = False
+    if _vwap_val > 0 and _ema1_val > 0:
+        # Within 0.15% of each other → clustered
+        _vwap_ema_close = abs(_vwap_val - _ema1_val) / _close < 0.0015
+
+    # Always suppress: both VWAP and EMA agree on direction
+    if vwap_bearish and ema_bearish and fib_buy:
+        return ""   # bearish context — suppress BUY
+    if vwap_bullish and ema_bullish and fib_sell:
+        return ""   # bullish context — suppress SELL
+
+    # Suppress when VWAP & EMA are close but disagree (e.g. VWAP BO + Below EMA)
+    if _vwap_ema_close:
+        if ema_bearish and fib_buy:
+            return ""   # price near clustered VWAP/EMA but below EMA — no Buy
+        if ema_bullish and fib_sell:
+            return ""   # price near clustered VWAP/EMA but above EMA — no Sell
 
     # ── Cross-validation ────────────────────────────────────────────
     if fib_sell and vwap_bd:
@@ -1559,8 +1573,24 @@ def _fib_vwap_override(candle: dict) -> None:
     vwap_bull = "Above" in vwap or "BO VWAP" in vwap or "Buy Rej VWAP" in vwap
     ema_bear  = "Below" in ema
     ema_bull  = "Above" in ema
-    suppress_buy  = ema_bear   # Below EMA → no Buy (regardless of VWAP)
-    suppress_sell = ema_bull   # Above EMA → no Sell (regardless of VWAP)
+
+    # Check if VWAP and EMA are close to each other (clustered)
+    _vwap_val = candle.get("vwap", 0) or 0
+    _ema1_val = candle.get("ema1", 0) or 0
+    _close = candle.get("close", 0) or 1
+    _vwap_ema_close = False
+    if _vwap_val > 0 and _ema1_val > 0:
+        _vwap_ema_close = abs(_vwap_val - _ema1_val) / _close < 0.0015
+
+    # Both agree → always suppress
+    suppress_buy  = vwap_bear and ema_bear
+    suppress_sell = vwap_bull and ema_bull
+    # VWAP & EMA clustered but disagree → also suppress
+    if _vwap_ema_close:
+        if ema_bear:
+            suppress_buy = True
+        if ema_bull:
+            suppress_sell = True
 
     # ── Suppress fresh fib signals that contradict the confluence ─────
     has_fresh = ("Buy" in fib or "Sell" in fib) and "Continue" not in fib

@@ -1562,12 +1562,24 @@ def _fib_vwap_override(candle: dict) -> None:
 
     level_bd = "Breakdown" in ls and "False" not in ls
     level_bo = "Breakout" in ls and "False" not in ls
+    # Distinguish S-level breakdowns (bearish) from H-level breakouts (bullish)
+    level_bd_s = level_bd and any(("S%d" % n) in ls for n in range(3, 8))
+    level_bo_h = level_bo and any(("H%d" % n) in ls for n in range(3, 8))
     vwap_above = vwap in ("Above",) or "Near From Above" in vwap
     vwap_below = vwap in ("Below",) or "Near From Below" in vwap
     vwap_bd = "BD VWAP" in vwap
     vwap_bo = "BO VWAP" in vwap
     vwap_rej_buy = "Rej VWAP" in vwap and "Buy" in vwap
     vwap_rej_sell = "Rej VWAP" in vwap and "Sell" in vwap
+
+    # Rule 5: Breakdown S-level + Below VWAP + (Below Band | Near EMA) → Sell
+    #         Breakout H-level + Above VWAP + (Above Band | Near EMA) → Buy
+    if level_bd_s and vwap_bear and ema_bear:
+        candle["fib_signal"] = "\U0001f534 Sell"
+        return
+    if level_bo_h and vwap_bull and ema_bull:
+        candle["fib_signal"] = "\U0001f7e2 Buy"
+        return
 
     # Rule 1: Price above VWAP but broke down a level → Sell
     #         Price below VWAP but broke out a level → Buy

@@ -1487,18 +1487,17 @@ def _trade_action(candle: dict) -> str:
     vwap_bo = "BO VWAP" in vwap
     vwap_bd = "BD VWAP" in vwap
 
-    # ── Rej Fail + VWAP + EMA confluence suppression ─────────────────
-    ls  = candle.get("level_signal", "")
+    # ── VWAP + EMA confluence suppression ────────────────────────────
     ema = candle.get("ema_signal", "")
     vwap_bearish = "Below" in vwap or "BD VWAP" in vwap
     vwap_bullish = "Above" in vwap or "BO VWAP" in vwap
     ema_bearish  = ema in ("Below Band",) or "Near" in ema
     ema_bullish  = ema in ("Above Band",) or "Near" in ema
 
-    if "Rej Fail(SELL)" in ls and vwap_bearish and ema_bearish and fib_buy:
-        return ""   # all bearish — suppress BUY
-    if "Rej Fail(BUY)" in ls and vwap_bullish and ema_bullish and fib_sell:
-        return ""   # all bullish — suppress SELL
+    if vwap_bearish and ema_bearish and fib_buy:
+        return ""   # bearish context — suppress BUY
+    if vwap_bullish and ema_bullish and fib_sell:
+        return ""   # bullish context — suppress SELL
 
     # ── Cross-validation ────────────────────────────────────────────
     if fib_sell and vwap_bd:
@@ -1531,9 +1530,9 @@ def _fib_vwap_override(candle: dict) -> None:
     Rule 3 — VWAP BO/BD alone → Buy/Sell
     Rule 4 — VWAP wick rejection → Buy/Sell
 
-    Suppression — Rej Fail + VWAP + EMA all oppose a direction:
-      Rej Fail(SELL) + Below VWAP + (Below Band|Near EMA) → no Buy allowed
-      Rej Fail(BUY)  + Above VWAP + (Above Band|Near EMA) → no Sell allowed
+    Suppression — VWAP + EMA oppose a direction:
+      Below VWAP + (Below Band|Near EMA) → no Buy allowed
+      Above VWAP + (Above Band|Near EMA) → no Sell allowed
     This suppression applies to BOTH fresh fib signals AND override rules.
     """
     fib = candle.get("fib_signal", "")
@@ -1541,13 +1540,13 @@ def _fib_vwap_override(candle: dict) -> None:
     vwap = candle.get("vwap_signal", "")
     ema = candle.get("ema_signal", "")
 
-    # ── Rej Fail + VWAP + EMA confluence — determine suppression ─────
+    # ── VWAP + EMA confluence — determine suppression ─────────────────
     vwap_bear = "Below" in vwap or "BD VWAP" in vwap
     vwap_bull = "Above" in vwap or "BO VWAP" in vwap
     ema_bear  = ema in ("Below Band",) or "Near" in ema
     ema_bull  = ema in ("Above Band",) or "Near" in ema
-    suppress_buy  = "Rej Fail(SELL)" in ls and vwap_bear and ema_bear
-    suppress_sell = "Rej Fail(BUY)" in ls and vwap_bull and ema_bull
+    suppress_buy  = vwap_bear and ema_bear   # bearish context → no Buy
+    suppress_sell = vwap_bull and ema_bull    # bullish context → no Sell
 
     # ── Suppress fresh fib signals that contradict the confluence ─────
     has_fresh = ("Buy" in fib or "Sell" in fib) and "Continue" not in fib

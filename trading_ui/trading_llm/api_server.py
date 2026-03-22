@@ -1613,6 +1613,12 @@ def _fib_vwap_override(candle: dict) -> None:
         candle["fib_signal"] = "\U0001f7e2 Buy"
     elif vwap_rej_sell and not suppress_sell:
         candle["fib_signal"] = "\U0001f534 Sell"
+    # Rule 6: Above VWAP + Above Band/Above EMA → Buy
+    #         Below VWAP + Below Band/Below EMA → Sell
+    elif vwap_bull and ema_bull:
+        candle["fib_signal"] = "\U0001f7e2 Buy"
+    elif vwap_bear and ema_bear:
+        candle["fib_signal"] = "\U0001f534 Sell"
 
 
 def _enrich_candle(c: dict, lv: camarilla.CamarillaLevels,

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/trading_models.dart';
@@ -14,7 +15,14 @@ class StrategyViewModel extends ChangeNotifier {
   String _symbol   = 'NIFTY';
   String _exchange = 'NFO';
   int    _interval = 15;
+  int    _ema1     = 5;
+  int    _ema2     = 15;
   DateTime? _selectedDate;
+
+  // LTP throttle: max ~2 UI updates per second for tick data
+  Timer?   _ltpThrottleTimer;
+  bool     _ltpDirty = false;
+  static const _ltpThrottleMs = 500; // 500ms = 2 updates/sec
 
   // State
   List<CandleModel>    _candles      = [];
@@ -37,21 +45,38 @@ class StrategyViewModel extends ChangeNotifier {
   double _stepTotalPnl  = 0;
   double _stepMargin    = 0;
   double _liveTpPct     = 20;
-  double _liveSlPct     = 20;
+  double _liveSlPct     = 12;   // tightened from 20% → 12%
   int    _liveLots      = 1;
   int    _liveLotSize   = 1;
   int    _liveMinScore  = 50;
   bool   _liveCloseOnOpp = false;
+  // Rule: candle index after which new entries are blocked (cooldown after SL)
+  int    _slCooldownUntil = -1;
+
+  // Session export state
+  bool _sessionExporting = false;
+  String _lastExportPath = '';
 
   StreamSubscription?  _candleSub;
   StreamSubscription?  _ltpSub;
   StreamSubscription?  _levelsSub;
   StreamSubscription?  _errorSub;
 
+  // Lifecycle: pause UI updates when app is backgrounded
+  bool _paused = false;
+  bool get paused => _paused;
+  void setPaused(bool v) {
+    _paused = v;
+    // When resuming, flush any pending LTP update immediately
+    if (!v && _ltpDirty) _flushLtpUpdate();
+  }
+
   // Getters
   String            get symbol       => _symbol;
   String            get exchange     => _exchange;
   int               get interval     => _interval;
+  int               get ema1         => _ema1;
+  int               get ema2         => _ema2;
   DateTime?         get selectedDate => _selectedDate;
   List<CandleModel> get candles      => _candles;
   LevelsModel?      get levels       => _levels;
@@ -62,15 +87,17 @@ class StrategyViewModel extends ChangeNotifier {
   bool              get liveActive   => _liveActive;
 
   // Stepper getters
-  bool   get stepperActive => _stepperActive;
-  int    get stepIndex     => _stepIndex;
-  int    get stepTotal     => _stepCandles.length;
+  bool   get stepperActive    => _stepperActive;
+  int    get stepIndex        => _stepIndex;
+  int    get stepTotal        => _stepCandles.length;
   List<Map<String, dynamic>> get stepTrades => _stepTrades;
-  double get stepTotalPnl  => _stepTotalPnl;
-  String get stepExpiry    => _stepExpiry;
-  double get stepMargin    => _stepMargin;
-  int    get stepOtmLevel  => _stepOtmLevel;
-  int    get liveLotSize   => _liveLotSize;
+  double get stepTotalPnl     => _stepTotalPnl;
+  String get stepExpiry       => _stepExpiry;
+  double get stepMargin       => _stepMargin;
+  int    get stepOtmLevel     => _stepOtmLevel;
+  int    get liveLotSize      => _liveLotSize;
+  bool   get sessionExporting  => _sessionExporting;
+  String get lastExportPath    => _lastExportPath;
 
   // Win rate stats (computed from trades)
   Map<String, dynamic> get tradeStats {
@@ -130,8 +157,20 @@ class StrategyViewModel extends ChangeNotifier {
   void setSymbol(String v)   { _symbol   = v.toUpperCase(); notifyListeners(); }
   void setExchange(String v) { _exchange = v;               notifyListeners(); }
   void setInterval(int v)    { _interval = v;               notifyListeners(); }
+  void setEma1(int v)        { _ema1 = v; notifyListeners(); _reloadForEmaChange(); }
+  void setEma2(int v)        { _ema2 = v; notifyListeners(); _reloadForEmaChange(); }
   void setDate(DateTime? d)  { _selectedDate = d;           notifyListeners(); }
   void clearDate()           { _selectedDate = null;         notifyListeners(); }
+
+  void _reloadForEmaChange() {
+    if (_liveActive) {
+      // Reconnect WS with new EMA periods
+      _ws.disconnect();
+      _ws.connect(_symbol, exchange: _exchange, interval: _interval, ema1: _ema1, ema2: _ema2);
+    } else if (_candles.isNotEmpty) {
+      loadCandles();
+    }
+  }
 
   // ── Load historical candles ───────────────────────────────────────────────
 
@@ -144,7 +183,7 @@ class StrategyViewModel extends ChangeNotifier {
           ? '${_selectedDate!.year}-${_selectedDate!.month.toString().padLeft(2, '0')}-${_selectedDate!.day.toString().padLeft(2, '0')}'
           : null;
       final data = await _api.getCandles(_symbol, exchange: _exchange,
-          interval: _interval, date: dateStr);
+          interval: _interval, date: dateStr, ema1: _ema1, ema2: _ema2);
       _candles   = (data['candles'] as List)
           .map((c) => CandleModel.fromJson(c as Map<String, dynamic>))
           .toList();
@@ -190,7 +229,7 @@ class StrategyViewModel extends ChangeNotifier {
     _cancelSubs();
     _candles.clear();
     _liveTicksStarted = false;
-    _ws.connect(_symbol, exchange: _exchange, interval: _interval);
+    _ws.connect(_symbol, exchange: _exchange, interval: _interval, ema1: _ema1, ema2: _ema2);
     _liveActive = true;
     _liveCurrentCandle = null;
     _statusMsg  = 'Live feed active — loading candles...';
@@ -241,7 +280,12 @@ class StrategyViewModel extends ChangeNotifier {
       if (wsCeLtp > 0) _liveStrikeInfo['ce_ltp'] = wsCeLtp;
       if (wsPeLtp > 0) _liveStrikeInfo['pe_ltp'] = wsPeLtp;
       _updateLiveTradePnl();
-      notifyListeners();
+      // Throttled UI update: batch tick data, flush max 2x/sec
+      _ltpDirty = true;
+      _ltpThrottleTimer ??= Timer(
+        const Duration(milliseconds: _ltpThrottleMs),
+        _flushLtpUpdate,
+      );
     });
 
     _errorSub = _ws.errorStream.listen((err) {
@@ -255,16 +299,22 @@ class StrategyViewModel extends ChangeNotifier {
   void _onLiveCandleClose(CandleModel candle) {
     // Only place trades on candles from live ticks, not historical batch
     if (!_liveTicksStarted) return;
-    final action = candle.tradeAction;
-    if (action != 'BUY' && action != 'SELL') return;
 
-    // Score gate: skip if below minimum score threshold
-    if (candle.strongScore < _liveMinScore) return;
+    // ── Derive trade direction from fib_signal column ──────────────────
+    final fib = candle.fibSignal;
+    debugPrint('[FIB TRADE] candle=${candle.time} fib="$fib"');
+    if (fib.isEmpty) return;
 
-    final wantType = action == 'SELL' ? 'CE' : 'PE';
+    final isBuy  = fib.contains('Buy') && !fib.contains('Sell');
+    final isSell = fib.contains('Sell') && !fib.contains('Buy');
+    if (!isBuy && !isSell) return;
+
+    final isContinue = fib.contains('Continue');
+    final isFlip     = fib.contains('Flip');
+    final wantType = isSell ? 'CE' : 'PE';
     final oppositeType = wantType == 'CE' ? 'PE' : 'CE';
 
-    // Close opposite trades if enabled
+    // Close opposite trades on new signal or Flip (only if enabled)
     if (_liveCloseOnOpp) {
       for (final t in _stepTrades) {
         if (t['status'] == 'OPEN' && t['option_type'] == oppositeType && t['is_hedge'] != true) {
@@ -275,11 +325,15 @@ class StrategyViewModel extends ChangeNotifier {
           t['pnl_total'] = ((entry - cur) * (t['qty'] as int) * 100).round() / 100.0;
           t['status'] = 'CLOSED';
           t['exit_time'] = candle.time;
-          t['exit_reason'] = 'OPP SIGNAL';
+          t['exit_reason'] = isFlip ? 'S/R FLIP' : 'OPP SIGNAL';
         }
       }
     }
 
+    // Only place new trades on actual Buy/Sell (not Continue)
+    if (isContinue) return;
+
+    // Anti-pyramid: skip if same type trade already open
     final hasSameOpen = _stepTrades.any(
       (t) => t['option_type'] == wantType &&
              (t['status'] == 'OPEN' || t['exit_time'] == candle.time));
@@ -312,10 +366,10 @@ class StrategyViewModel extends ChangeNotifier {
       'entry_time': candle.time,
       'exit_time': null,
       'exit_reason': null,
-      'action': 'SELL $strike $wantType',
+      'action': 'SELL $strike $wantType (${isContinue ? "Continue" : "Fresh"})',
       'margin': 0.0,
     });
-    _statusMsg = 'Live trade: SELL $strike $wantType @ ₹${entryPrice.toStringAsFixed(1)}';
+    _statusMsg = 'Fib ${isContinue ? "Continue" : "Signal"}: SELL $strike $wantType @ ₹${entryPrice.toStringAsFixed(1)}';
 
     // Fetch margin for the SELL trade
     final sellSym = wantType == 'CE'
@@ -454,12 +508,22 @@ class StrategyViewModel extends ChangeNotifier {
 
   // ── Cleanup ───────────────────────────────────────────────────────────────
 
+  void _flushLtpUpdate() {
+    _ltpThrottleTimer = null;
+    if (_ltpDirty && !_paused) {
+      _ltpDirty = false;
+      notifyListeners();
+    }
+  }
+
   void _cancelSubs() {
     _candleSub?.cancel();
     _ltpSub?.cancel();
     _levelsSub?.cancel();
     _errorSub?.cancel();
     _candleSub = _ltpSub = _levelsSub = _errorSub = null;
+    _ltpThrottleTimer?.cancel();
+    _ltpThrottleTimer = null;
   }
 
   // ── Step-through Trading ─────────────────────────────────────────────────
@@ -502,6 +566,7 @@ class StrategyViewModel extends ChangeNotifier {
       _stepTotalPnl = 0;
       _stepMargin = 0;
       _stepIndex = -1;
+      _slCooldownUntil = -1;
       _stepperActive = true;
       _statusMsg = 'Stepper ready — ${_stepCandles.length} candles. Press Next to begin.';
     } catch (e) {
@@ -509,6 +574,134 @@ class StrategyViewModel extends ChangeNotifier {
     }
     _loading = false;
     notifyListeners();
+  }
+
+  Future<String> exportSession() async {
+    if (_stepCandles.isEmpty) return '';
+    _sessionExporting = true;
+    notifyListeners();
+    try {
+      final stats = tradeStats;
+      final dateStr = _selectedDate != null
+          ? '${_selectedDate!.year}-${_selectedDate!.month.toString().padLeft(2, '0')}-${_selectedDate!.day.toString().padLeft(2, '0')}'
+          : DateTime.now().toIso8601String().substring(0, 10);
+
+      // Build enriched candle list — merge from CandleModel (has score/zone/trend)
+      final candlesList = _stepCandles.asMap().entries.map((e) {
+        final i = e.key;
+        final c = e.value;
+        // Prefer enriched data from _candles (CandleModel) when available
+        CandleModel? cm;
+        if (i < _candles.length && _candles[i].time == c['time']) {
+          cm = _candles[i];
+        } else {
+          final idx = _candles.indexWhere((m) => m.time == c['time']);
+          if (idx >= 0) cm = _candles[idx];
+        }
+        final scoreBd = cm?.scoreBd ?? {};
+        return {
+          'time'            : c['time'],
+          'open'            : c['open'],
+          'high'            : c['high'],
+          'low'             : c['low'],
+          'close'           : c['close'],
+          'volume'          : c['volume'],
+          'score'           : cm?.strongScore ?? 0,
+          'score_breakdown' : scoreBd,
+          'zone'            : cm?.zone ?? c['zone'],
+          'trend'           : cm?.trend ?? c['trend'],
+          'vol_signal'      : cm?.volSignal ?? c['vol_signal'],
+          'oi_signal'       : cm?.oiSignal ?? c['oi_signal'],
+          'level_signal'    : cm?.levelSignal ?? c['level_signal'],
+          'trade_action'    : cm?.tradeAction ?? '',
+          'strong_signal'   : cm?.strongSignal ?? '',
+          'vwap'            : c['vwap'],
+          'vwap_signal'     : cm?.vwapSignal ?? c['vwap_signal'] ?? '',
+          'ema_signal'      : cm?.emaSignal ?? c['ema_signal'] ?? '',
+          'ce_strike'       : c['ce_strike'],
+          'pe_strike'       : c['pe_strike'],
+        };
+      }).toList();
+
+      // Build trade list with extra fields
+      final tradesList = _stepTrades.map((t) {
+        final entryTime = t['open_time'] ?? t['entry_time'] ?? '';
+        final candleIdx = _stepCandles.indexWhere((c) => c['time'] == entryTime);
+        final candle    = candleIdx >= 0 ? _stepCandles[candleIdx] : <String, dynamic>{};
+        // Use enriched CandleModel for entry candle snapshot
+        CandleModel? entryCm;
+        if (candleIdx >= 0 && candleIdx < _candles.length && _candles[candleIdx].time == entryTime) {
+          entryCm = _candles[candleIdx];
+        } else {
+          final idx = _candles.indexWhere((m) => m.time == entryTime);
+          if (idx >= 0) entryCm = _candles[idx];
+        }
+        return {
+          'option_type'  : t['option_type'],
+          'strike'       : t['strike'],
+          'entry_price'  : t['entry_price'],
+          'exit_price'   : t['exit_price'],
+          'tp_price'     : t['tp_price'],
+          'sl_price'     : t['sl_price'],
+          'pnl'          : t['pnl'],
+          'pnl_total'    : t['pnl_total'],
+          'status'       : t['status'],
+          'exit_reason'  : t['exit_reason'],
+          'entry_time'   : entryTime,
+          'exit_time'    : t['exit_time'],
+          'lots'         : t['lots'],
+          'is_hedge'     : t['is_hedge'],
+          'candle_index' : candleIdx,
+          // snapshot of candle at entry for root-cause analysis (enriched)
+          'entry_candle' : {
+            'score'          : entryCm?.strongScore ?? candle['score'],
+            'zone'           : entryCm?.zone ?? candle['zone'],
+            'trend'          : entryCm?.trend ?? candle['trend'],
+            'vol_signal'     : entryCm?.volSignal ?? candle['vol_signal'],
+            'oi_signal'      : entryCm?.oiSignal ?? candle['oi_signal'],
+            'trade_action'   : entryCm?.tradeAction ?? '',
+            'strong_signal'  : entryCm?.strongSignal ?? '',
+            'score_breakdown': entryCm?.scoreBd ?? {},
+          },
+        };
+      }).toList();
+
+      final payload = {
+        'meta': {
+          'symbol'  : _symbol,
+          'exchange': _exchange,
+          'interval': _interval,
+          'date'    : dateStr,
+          'exported': DateTime.now().toIso8601String(),
+        },
+        'stats': {
+          'total_candles': _stepCandles.length,
+          'total_trades' : stats['total'],
+          'wins'         : stats['wins'],
+          'losses'       : stats['losses'],
+          'win_rate_pct' : (stats['winRate'] as double).toStringAsFixed(1),
+          'total_pnl'    : _stepTotalPnl,
+          'open_trades'  : stats['open'],
+        },
+        'candles': candlesList,
+        'trades' : tradesList,
+      };
+
+      // Save to ~/Documents/trading_sessions/
+      final home = Platform.environment['HOME'] ?? '';
+      final dir  = Directory('$home/Documents/trading_sessions');
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      final ts   = DateTime.now().toIso8601String().replaceAll(':', '-').substring(0, 19);
+      final path = '${dir.path}/${_symbol}_${dateStr}_$ts.json';
+      File(path).writeAsStringSync(const JsonEncoder.withIndent('  ').convert(payload));
+      _lastExportPath = path;
+      _statusMsg = '✅ Session saved → $path';
+    } catch (e) {
+      _statusMsg = '❌ Export failed: $e';
+    }
+    _sessionExporting = false;
+    notifyListeners();
+    return _lastExportPath;
   }
 
   void stepNext({required double tpPct, required double slPct, required int lots, int minScore = 50, bool closeOnOpposite = false}) {
@@ -583,7 +776,10 @@ class StrategyViewModel extends ChangeNotifier {
         t['pnl_total'] = ((entry - sl) * (t['qty'] as int) * 100).round() / 100.0;
         t['status'] = 'CLOSED';
         t['exit_time'] = sc['time'];
-        t['exit_reason'] = (t['sl_trailing'] == true) ? 'TRAIL SL' : 'SL';
+        final isTrail = t['sl_trailing'] == true;
+        t['exit_reason'] = isTrail ? 'TRAIL SL' : 'SL';
+        // P5: hard SL (not trail) → impose 3-candle cooldown
+        if (!isTrail) _slCooldownUntil = _stepIndex + 3;
         continue;
       }
       // TP hit (option price went below TP for sell)
@@ -602,20 +798,26 @@ class StrategyViewModel extends ChangeNotifier {
       t['pnl_total'] = ((entry - curPrice) * (t['qty'] as int) * 100).round() / 100.0;
     }
 
-    // ── Check trade action — dynamic OTM strike from this candle ──
+    // ── Check fib_signal for trade direction ──
     if (_stepIndex < _candles.length) {
       final candle = _candles[_stepIndex];
-      final action = candle.tradeAction;
-      final wantType = action == 'SELL' ? 'CE' : (action == 'BUY' ? 'PE' : null);
+      final fib = candle.fibSignal;
 
-      // Score gate: skip if below minimum score threshold
-      final candleScore = candle.strongScore;
-      if (wantType != null && candleScore < minScore) {
-        // Skip this trade — score too low
-      } else {
+      // Derive direction from fib_signal
+      final isBuyFib  = fib.contains('Buy') && !fib.contains('Sell');
+      final isSellFib = fib.contains('Sell') && !fib.contains('Buy');
+      final isContinueFib = fib.contains('Continue');
+      final isFlipFib     = fib.contains('Flip');
 
-      // Close opposite trades if enabled
-      if (closeOnOpposite && wantType != null) {
+      String? wantType;
+      if (isSellFib) {
+        wantType = 'CE';
+      } else if (isBuyFib) {
+        wantType = 'PE';
+      }
+
+      // Close opposite trades on new signal or Flip (only if enabled)
+      if (wantType != null && closeOnOpposite) {
         final oppositeType = wantType == 'CE' ? 'PE' : 'CE';
         for (final t in _stepTrades) {
           if (t['status'] == 'OPEN' && t['option_type'] == oppositeType && t['is_hedge'] != true) {
@@ -626,17 +828,18 @@ class StrategyViewModel extends ChangeNotifier {
             t['pnl_total'] = ((entry - cur) * (t['qty'] as int) * 100).round() / 100.0;
             t['status'] = 'CLOSED';
             t['exit_time'] = sc['time'];
-            t['exit_reason'] = 'OPP SIGNAL';
+            t['exit_reason'] = isFlipFib ? 'S/R FLIP' : 'OPP SIGNAL';
           }
         }
       }
 
-      // Don't open if same type already open or was closed this step
+      // Only place new trades on actual Buy/Sell (not Continue)
+      // Anti-pyramid: skip if same type trade already open or closed this step
       final hasSameOpen = wantType != null && _stepTrades.any(
         (t) => t['option_type'] == wantType &&
                (t['status'] == 'OPEN' || t['exit_time'] == sc['time']));
 
-      if (wantType != null && !hasSameOpen) {
+      if (wantType != null && !hasSameOpen && !isContinueFib) {
         // Dynamic strike from this candle
         final dynStrike = wantType == 'CE'
             ? (sc['ce_strike'] as num?)?.toInt() ?? 0
@@ -672,13 +875,12 @@ class StrategyViewModel extends ChangeNotifier {
             'entry_time': sc['time'],
             'exit_time': null,
             'exit_reason': null,
-            'action': 'SELL $dynStrike $wantType${isAvail ? '' : '*'}',
+            'action': 'SELL $dynStrike $wantType${isContinueFib ? " (Continue)" : ""}${isAvail ? '' : '*'}',
             'margin': 0.0,
           });
           if (isAvail && sym.isNotEmpty) _fetchMargin(sym, qty, entryPrice);
         }
       }
-      } // else (score gate)
     }
 
     // Compute total P&L

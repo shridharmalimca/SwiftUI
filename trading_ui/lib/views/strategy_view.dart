@@ -325,7 +325,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  const cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Trend', 'Zone', 'Signal', 'L.Signal', 'Fib', 'EMA Val', 'VWAP', 'EMA', 'Final', 'Action', 'Reason'];
+  final cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Trend', 'Zone', 'Signal', 'L.Signal', 'Fib', 'E${vm.ema1}/E${vm.ema2}', 'VWAP', 'EMA', 'Final', 'Action', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)

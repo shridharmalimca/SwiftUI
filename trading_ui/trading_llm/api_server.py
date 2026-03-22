@@ -1842,7 +1842,6 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
         # Fibonacci golden-level signals (fixed for the day, needs full candle list)
         for i, c in enumerate(candles):
             c["fib_signal"] = camarilla.fib_signal(lv, candles, i)
-            _fib_vwap_override(c)  # L.Signal + VWAP → override fib_signal
 
         # OI activity classification (price + OI change) — must run BEFORE strong signal
         # Level midpoint position — where is close between two Camarilla levels
@@ -2079,6 +2078,7 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             c["strong_score"] = score
             c["strong_signal"] = label
             c["score_bd"] = bd
+            _fib_vwap_override(c)  # L.Signal + VWAP → override fib_signal (after level_signal is set)
             c["trade_action"] = _trade_action(c)
 
         return {"symbol": sym, "interval": interval, "date": date_str, "candles": candles, "levels": lv.as_dict()}

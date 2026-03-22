@@ -1500,14 +1500,14 @@ def _trade_action(candle: dict) -> str:
 
     # ── VWAP + EMA confluence suppression ────────────────────────────
     ema = candle.get("ema_signal", "")
-    ema_bearish  = "Below" in ema
+    ema_bearish  = "Below" in ema or ema == "In Band"
     ema_bullish  = "Above" in ema
 
-    # Below EMA → never Buy; Above EMA → never Sell
+    # Below EMA / In Band → never Buy; Above EMA → never Sell
     if ema_bearish and fib_buy:
-        return ""
+        return "SELL"   # flip to SELL — price in/below EMA band
     if ema_bullish and fib_sell:
-        return ""
+        return ""       # suppress SELL when above EMA
 
     # ── Cross-validation ────────────────────────────────────────────
     if fib_sell and vwap_bd:
@@ -1553,10 +1553,10 @@ def _fib_vwap_override(candle: dict) -> None:
     # ── VWAP + EMA confluence — determine suppression ─────────────────
     vwap_bear = "Below" in vwap or "BD VWAP" in vwap or "Sell Rej VWAP" in vwap
     vwap_bull = "Above" in vwap or "BO VWAP" in vwap or "Buy Rej VWAP" in vwap
-    ema_bear  = "Below" in ema
+    ema_bear  = "Below" in ema or ema == "In Band"
     ema_bull  = "Above" in ema
 
-    # Below EMA → no Buy; Above EMA → no Sell
+    # Below EMA / In Band → no Buy (flip to Sell); Above EMA → no Sell
     suppress_buy  = ema_bear
     suppress_sell = ema_bull
 
@@ -1566,7 +1566,7 @@ def _fib_vwap_override(candle: dict) -> None:
         fib_is_buy  = "Buy" in fib and "Sell" not in fib
         fib_is_sell = "Sell" in fib and "Buy" not in fib
         if fib_is_buy and suppress_buy:
-            candle["fib_signal"] = ""   # wipe contradictory Buy
+            candle["fib_signal"] = "\U0001f534 Sell"  # flip Buy → Sell
         if fib_is_sell and suppress_sell:
             candle["fib_signal"] = ""   # wipe contradictory Sell
         return

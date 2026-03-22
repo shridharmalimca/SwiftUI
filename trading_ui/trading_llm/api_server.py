@@ -1504,10 +1504,14 @@ def _trade_action(candle: dict) -> str:
     ema_bearish  = "Below" in ema
     ema_bullish  = "Above" in ema
 
-    if vwap_bearish and ema_bearish and fib_buy:
-        return ""   # bearish context — suppress BUY
-    if vwap_bullish and ema_bullish and fib_sell:
-        return ""   # bullish context — suppress SELL
+    # Bearish VWAP + Bearish EMA → suppress BUY
+    # Bullish VWAP + Bearish EMA → suppress BUY (contradiction)
+    if ema_bearish and fib_buy:
+        return ""
+    # Bullish VWAP + Bullish EMA → suppress SELL
+    # Bearish VWAP + Bullish EMA → suppress SELL (contradiction)
+    if ema_bullish and fib_sell:
+        return ""
 
     # ── Cross-validation ────────────────────────────────────────────
     if fib_sell and vwap_bd:
@@ -1555,8 +1559,8 @@ def _fib_vwap_override(candle: dict) -> None:
     vwap_bull = "Above" in vwap or "BO VWAP" in vwap or "Buy Rej VWAP" in vwap
     ema_bear  = "Below" in ema
     ema_bull  = "Above" in ema
-    suppress_buy  = vwap_bear and ema_bear   # bearish context → no Buy
-    suppress_sell = vwap_bull and ema_bull    # bullish context → no Sell
+    suppress_buy  = ema_bear   # Below EMA → no Buy (regardless of VWAP)
+    suppress_sell = ema_bull   # Above EMA → no Sell (regardless of VWAP)
 
     # ── Suppress fresh fib signals that contradict the confluence ─────
     has_fresh = ("Buy" in fib or "Sell" in fib) and "Continue" not in fib

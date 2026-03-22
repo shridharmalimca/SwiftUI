@@ -1489,8 +1489,8 @@ def _trade_action(candle: dict) -> str:
 
     # ── VWAP + EMA confluence suppression ────────────────────────────
     ema = candle.get("ema_signal", "")
-    vwap_bearish = "Below" in vwap or "BD VWAP" in vwap
-    vwap_bullish = "Above" in vwap or "BO VWAP" in vwap
+    vwap_bearish = "Below" in vwap or "BD VWAP" in vwap or "Sell Rej VWAP" in vwap
+    vwap_bullish = "Above" in vwap or "BO VWAP" in vwap or "Buy Rej VWAP" in vwap
     ema_bearish  = ema in ("Below Band",) or "Near" in ema
     ema_bullish  = ema in ("Above Band",) or "Near" in ema
 
@@ -1541,8 +1541,8 @@ def _fib_vwap_override(candle: dict) -> None:
     ema = candle.get("ema_signal", "")
 
     # ── VWAP + EMA confluence — determine suppression ─────────────────
-    vwap_bear = "Below" in vwap or "BD VWAP" in vwap
-    vwap_bull = "Above" in vwap or "BO VWAP" in vwap
+    vwap_bear = "Below" in vwap or "BD VWAP" in vwap or "Sell Rej VWAP" in vwap
+    vwap_bull = "Above" in vwap or "BO VWAP" in vwap or "Buy Rej VWAP" in vwap
     ema_bear  = ema in ("Below Band",) or "Near" in ema
     ema_bull  = ema in ("Above Band",) or "Near" in ema
     suppress_buy  = vwap_bear and ema_bear   # bearish context → no Buy

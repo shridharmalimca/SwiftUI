@@ -889,6 +889,7 @@ class _StrategyViewState extends State<StrategyView> {
     }
     final isBuy = action == 'BUY';
     final isSell = action == 'SELL';
+    final isCloseAll = action == 'CLOSE ALL';
     final isHold = action == 'HOLD';
     final Color bg, fg;
     if (isBuy) {
@@ -896,6 +897,9 @@ class _StrategyViewState extends State<StrategyView> {
       fg = Colors.white;
     } else if (isSell) {
       bg = const Color(0xFFFF5252);
+      fg = Colors.white;
+    } else if (isCloseAll) {
+      bg = const Color(0xFFFF9800);
       fg = Colors.white;
     } else {
       bg = Colors.white.withOpacity(0.08);

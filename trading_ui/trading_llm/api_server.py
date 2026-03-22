@@ -1466,6 +1466,10 @@ def _ema_signal(close: float, ema1: float, ema2: float,
 def _trade_action(candle: dict) -> str:
     """Derive trade action from Fib signal + VWAP cross-validation.
     
+    Time rules:
+      - After 15:00 → no new trades
+      - At 15:15    → CLOSE ALL
+
     Rules (Fib × VWAP):
       1. Fib Sell  + VWAP BD  → SELL  (strong confirmation)
       2. Fib Buy   + VWAP BO  → BUY   (strong confirmation)
@@ -1473,11 +1477,14 @@ def _trade_action(candle: dict) -> str:
       4. Fib Buy   + VWAP BD  → ""    (contradiction — suppress)
       5. Fib Buy/Sell + VWAP neutral (Above/Below/Near) → follow Fib
       6. Fib Continue / empty  → ""   (no fresh action)
-
-    Suppression:
-      - Rej Fail(SELL) + Below VWAP + (Below EMA Band | Near EMA) → suppress BUY
-      - Rej Fail(BUY)  + Above VWAP + (Above EMA Band | Near EMA) → suppress SELL
     """
+    # ── Time-based cutoff ─────────────────────────────────────────────
+    t = candle.get("time", "")
+    hhmm = t.split()[-1] if " " in t else t  # "2026-03-19 15:15" → "15:15"
+    if hhmm >= "15:15":
+        return "CLOSE ALL"
+    if hhmm >= "15:00":
+        return ""
     fib = candle.get("fib_signal", "")
     vwap = candle.get("vwap_signal", "")
 

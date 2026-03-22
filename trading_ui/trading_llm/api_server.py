@@ -1832,13 +1832,11 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
                 c["ema2"] = round(cl, 2)
                 c["ema_signal"] = _ema_signal(cl, cl, cl, ema1, ema2, c["high"], c["low"])
             else:
-                e1_pre = round(_e1_val, 2)
-                e2_pre = round(_e2_val, 2)
                 _e1_val = cl * _m1 + _e1_val * (1 - _m1)
                 _e2_val = cl * _m2 + _e2_val * (1 - _m2)
                 c["ema1"] = round(_e1_val, 2)
                 c["ema2"] = round(_e2_val, 2)
-                c["ema_signal"] = _ema_signal(cl, e1_pre, e2_pre, ema1, ema2, c["high"], c["low"])
+                c["ema_signal"] = _ema_signal(cl, _e1_val, _e2_val, ema1, ema2, c["high"], c["low"])
 
         # Fibonacci golden-level signals (fixed for the day, needs full candle list)
         for i, c in enumerate(candles):
@@ -2730,9 +2728,6 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             _e_close = enriched.get("close", 0)
             _e_m1 = 2 / (ema1 + 1)
             _e_m2 = 2 / (ema2 + 1)
-            # Capture pre-update EMA for signal (so "Near" fires when price touches)
-            _e1_pre = round(state["ema1_val"], 2) if state["ema_count"] > 0 else 0
-            _e2_pre = round(state["ema2_val"], 2) if state["ema_count"] > 0 else 0
             if commit:
                 if state["ema_count"] == 0:
                     state["ema1_val"] = _e_close
@@ -2754,10 +2749,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             enriched["ema2"] = _e2
             _e_hi = enriched.get("high", 0)
             _e_lo = enriched.get("low", 0)
-            if _e1_pre > 0:
-                enriched["ema_signal"] = _ema_signal(_e_close, _e1_pre, _e2_pre, ema1, ema2, _e_hi, _e_lo)
-            else:
-                enriched["ema_signal"] = _ema_signal(_e_close, _e1, _e2, ema1, ema2, _e_hi, _e_lo)
+            enriched["ema_signal"] = _ema_signal(_e_close, _e1, _e2, ema1, ema2, _e_hi, _e_lo)
             # Level proximity + S/R flip
             cl_ws = enriched.get("close", 0)
             ws_lvls = sorted(

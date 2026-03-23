@@ -133,12 +133,25 @@ class StrategyViewModel extends ChangeNotifier {
     return 'trades_${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
   }
 
+  Timer? _saveThrottleTimer;
+  bool _saveDirty = false;
+
   Future<void> _saveTrades() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final json = jsonEncode(_stepTrades);
       await prefs.setString(_todayKey, json);
+      _saveDirty = false;
     } catch (_) {}
+  }
+
+  /// Throttled save — queues a save at most every 5 seconds during live ticks
+  void _saveTradesThrottled() {
+    _saveDirty = true;
+    _saveThrottleTimer ??= Timer(const Duration(seconds: 5), () {
+      _saveThrottleTimer = null;
+      if (_saveDirty) _saveTrades();
+    });
   }
 
   Future<void> _loadTrades() async {
@@ -501,7 +514,7 @@ class StrategyViewModel extends ChangeNotifier {
     for (final t in _stepTrades) {
       _stepTotalPnl += (t['pnl_total'] as num?)?.toDouble() ?? 0.0;
     }
-    _saveTrades();
+    _saveTradesThrottled();
   }
 
   void stopLive() {
@@ -543,6 +556,10 @@ class StrategyViewModel extends ChangeNotifier {
     _candleSub = _ltpSub = _levelsSub = _errorSub = null;
     _ltpThrottleTimer?.cancel();
     _ltpThrottleTimer = null;
+    // Flush any pending trade save
+    _saveThrottleTimer?.cancel();
+    _saveThrottleTimer = null;
+    if (_saveDirty) _saveTrades();
   }
 
   // ── Step-through Trading ─────────────────────────────────────────────────

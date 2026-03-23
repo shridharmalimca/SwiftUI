@@ -2922,9 +2922,13 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             _rsi_val = _compute_rsi(_rsi_cl, period=14)
             enriched["rsi"] = _rsi_val
             enriched["rsi_signal"] = _rsi_signal(_rsi_val)
-            # RSI divergence + momentum (use closed candles + current)
-            _div_candles = state["closed_candles"] + [enriched]
-            enriched["rsi_divergence"] = _rsi_divergence(_div_candles, len(_div_candles) - 1, lookback=5)
+            # RSI divergence + trade signal only on candle close (expensive for every tick)
+            if commit:
+                _div_candles = state["closed_candles"] + [enriched]
+                enriched["rsi_divergence"] = _rsi_divergence(_div_candles, len(_div_candles) - 1, lookback=5)
+                state["last_rsi_div"] = enriched["rsi_divergence"]
+            else:
+                enriched["rsi_divergence"] = state.get("last_rsi_div", "")
             # Level proximity + S/R flip
             cl_ws = enriched.get("close", 0)
             ws_lvls = sorted(
@@ -3203,14 +3207,20 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     closed = on_tick(price, ts, vol_traded, tick_oi)
 
                     # LTP update with fully enriched forming candle + option LTPs
+                    # Throttle full enrichment to once per second (ticks arrive multiple times/sec)
                     zone = camarilla.signal_from_price(lv, price)
                     cur_candle = state["current"]
                     enriched_live = None
-                    if cur_candle:
+                    _now_ms = int(ts.timestamp() * 1000) if ts else 0
+                    _last_enrich = state.get("last_enrich_ms", 0)
+                    _do_enrich = (_now_ms - _last_enrich) >= 1000  # max 1 enrichment/sec
+                    if cur_candle and _do_enrich:
                         c_time = cur_candle["time"].strftime("%H:%M") if hasattr(cur_candle["time"], "strftime") else str(cur_candle["time"])
                         live_dict = {**cur_candle, "time": c_time}
                         try:
                             enriched_live = _ws_enrich_full(live_dict, commit=False)
+                            state["last_enriched_live"] = enriched_live
+                            state["last_enrich_ms"] = _now_ms
                         except Exception:
                             enriched_live = {**live_dict, "zone": zone, "signal": "", "strategy": "",
                                              "reason": "", "trend": "—", "vol_signal": "—",
@@ -3218,6 +3228,15 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                                              "level_tag": "", "level_signal": "", "oi_signal": "—",
                                              "strong_score": 0, "strong_signal": "", "trade_action": "",
                                              "ema_signal": "", "rsi": -1, "rsi_signal": "", "rsi_divergence": "", "rsi_trade_signal": ""}
+                    elif cur_candle:
+                        # Reuse last enriched candle but update OHLCV from current forming candle
+                        enriched_live = state.get("last_enriched_live")
+                        if enriched_live:
+                            enriched_live = {**enriched_live,
+                                             "close": cur_candle.get("close", price),
+                                             "high": cur_candle.get("high", price),
+                                             "low": cur_candle.get("low", price),
+                                             "volume": cur_candle.get("volume", 0)}
                     ltp_event = {
                         "type": "ltp", "ltp": price, "zone": zone,
                         "time": ts.strftime("%H:%M:%S"),

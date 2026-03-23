@@ -1008,15 +1008,15 @@ class _StrategyViewState extends State<StrategyView> {
             const SizedBox(width: 10),
             // Lots
             _tradeField('Lots', _lotsCtrl, 50,
-                (v) => tvm.setLots(int.tryParse(v) ?? 1)),
+                (v) { final n = int.tryParse(v) ?? 1; tvm.setLots(n); vm.updateLiveLots(n); }),
             const SizedBox(width: 10),
             // TP%
             _tradeField('TP%', _tpCtrl, 50,
-                (v) => tvm.setTpPct(double.tryParse(v) ?? 50)),
+                (v) { final n = double.tryParse(v) ?? 50; tvm.setTpPct(n); vm.updateLiveTpPct(n); }),
             const SizedBox(width: 10),
             // SL%
             _tradeField('SL%', _slCtrl, 50,
-                (v) => tvm.setSlPct(double.tryParse(v) ?? 12)),
+                (v) { final n = double.tryParse(v) ?? 12; tvm.setSlPct(n); vm.updateLiveSlPct(n); }),
             const SizedBox(width: 10),
             // Min Score
             _tradeField('Min Score', _minScoreCtrl, 65,
@@ -1026,7 +1026,7 @@ class _StrategyViewState extends State<StrategyView> {
             Row(mainAxisSize: MainAxisSize.min, children: [
               SizedBox(width: 16, height: 16, child: Checkbox(
                 value: tvm.closeOnOpposite,
-                onChanged: (v) => tvm.setCloseOnOpposite(v ?? false),
+                onChanged: (v) { tvm.setCloseOnOpposite(v ?? false); vm.updateLiveCloseOnOpp(v ?? false); },
                 activeColor: const Color(0xFF387ADF),
                 side: const BorderSide(color: Colors.white38),
               )),

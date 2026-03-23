@@ -97,6 +97,12 @@ class StrategyViewModel extends ChangeNotifier {
   int    get stepOtmLevel     => _stepOtmLevel;
   int    get liveLotSize      => _liveLotSize;
   bool   get sessionExporting  => _sessionExporting;
+
+  // ── Live config hot-update (no restart needed) ─────────────────────────
+  void updateLiveLots(int v)          { _liveLots = v;          notifyListeners(); }
+  void updateLiveTpPct(double v)      { _liveTpPct = v;         notifyListeners(); }
+  void updateLiveSlPct(double v)      { _liveSlPct = v;         notifyListeners(); }
+  void updateLiveCloseOnOpp(bool v)   { _liveCloseOnOpp = v;    notifyListeners(); }
   String get lastExportPath    => _lastExportPath;
 
   // Win rate stats (computed from trades)

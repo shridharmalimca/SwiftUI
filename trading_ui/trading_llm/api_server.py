@@ -1632,8 +1632,8 @@ def _compute_stoch_rsi(closes: list, rsi_period: int = 14, stoch_period: int = 1
 
 def _stoch_rsi_signal(sr: dict, prev_sr: dict = None) -> str:
     """Generate Stochastic RSI signal from %K/%D values.
-    Buy:  %K crosses above %D in oversold zone (<20)
-    Sell: %K crosses below %D in overbought zone (>80)
+    Buy:  %K crosses above %D in oversold zone OR %K <= 10 (oversold)
+    Sell: %K crosses below %D in overbought zone OR %K >= 90 (overbought)
     """
     if not sr:
         return ""
@@ -1650,16 +1650,15 @@ def _stoch_rsi_signal(sr: dict, prev_sr: dict = None) -> str:
             return "\U0001f7e2 Buy"
         if was_above and now_below and k >= 75:
             return "\U0001f534 Sell"
-        # Near extreme zones without crossover
         if was_below and now_above and k <= 40:
-            return "\U0001f7e2 Lean Buy"
+            return "\U0001f7e2 Buy"
         if was_above and now_below and k >= 60:
-            return "\U0001f534 Lean Sell"
-    # Zone-only signals (no crossover data)
+            return "\U0001f534 Sell"
+    # Zone-only signals
     if k <= 10:
-        return "Oversold"
+        return "\U0001f7e2 Buy"
     if k >= 90:
-        return "Overbought"
+        return "\U0001f534 Sell"
     return ""
 
 
@@ -2103,10 +2102,16 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
         # ── Stochastic RSI (seeded from prev days + today closes) ──
         _stoch_closes = list(_seed_closes)
         _prev_stoch = None
+        _stoch_latch = ""  # latched Buy/Sell — stays until flipped
         for i, c in enumerate(candles):
             _stoch_closes.append(c["close"])
             sr = _compute_stoch_rsi(_stoch_closes)
-            c["stoch_rsi_signal"] = _stoch_rsi_signal(sr, _prev_stoch)
+            raw = _stoch_rsi_signal(sr, _prev_stoch)
+            if "Buy" in raw:
+                _stoch_latch = "\U0001f7e2 Buy"
+            elif "Sell" in raw:
+                _stoch_latch = "\U0001f534 Sell"
+            c["stoch_rsi_signal"] = _stoch_latch
             c["_stoch_data"] = sr
             _prev_stoch = sr
         for c in candles:
@@ -2845,7 +2850,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                  "vol_at_candle_start": 0, "vwap_cum_tp_vol": 0, "vwap_cum_vol": 0,
                  "ema1_val": 0.0, "ema2_val": 0.0, "ema_count": 0,
                  "rsi_closes": [], "bb_closes": [], "last_bb": None,
-                 "last_stoch_rsi": None}
+                 "last_stoch_rsi": None, "stoch_latch": ""}
 
         # Seed EMA from previous days' candles for warm start
         try:
@@ -3050,7 +3055,12 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             _stoch_cl = state["rsi_closes"] + ([enriched["close"]] if not commit else [])
             _sr = _compute_stoch_rsi(_stoch_cl)
             _prev_sr = state.get("last_stoch_rsi")
-            enriched["stoch_rsi_signal"] = _stoch_rsi_signal(_sr, _prev_sr)
+            _raw_stoch = _stoch_rsi_signal(_sr, _prev_sr)
+            if "Buy" in _raw_stoch:
+                state["stoch_latch"] = "\U0001f7e2 Buy"
+            elif "Sell" in _raw_stoch:
+                state["stoch_latch"] = "\U0001f534 Sell"
+            enriched["stoch_rsi_signal"] = state["stoch_latch"]
             if commit:
                 state["last_stoch_rsi"] = _sr
             # Level proximity + S/R flip (skip for forming candles — expensive and only meaningful on close)

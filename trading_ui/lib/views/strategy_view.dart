@@ -799,23 +799,13 @@ class _StrategyViewState extends State<StrategyView> {
   // Stochastic RSI signal cell
   Widget _stochRsiCell(String signal, double w) {
     if (signal.isEmpty) return SizedBox(width: w, child: const Text('—', style: TextStyle(color: Colors.white24, fontSize: 11)));
-    final Color color;
-    if (signal.contains('Buy')) {
-      color = const Color(0xFF00C897);
-    } else if (signal.contains('Sell')) {
-      color = const Color(0xFFFF5252);
-    } else if (signal.contains('Oversold')) {
-      color = const Color(0xFF81C784);
-    } else if (signal.contains('Overbought')) {
-      color = const Color(0xFFEF9A9A);
-    } else {
-      color = Colors.white54;
-    }
-    final label = signal.replaceAll('🟢 ', '').replaceAll('🔴 ', '');
+    final isBuy = signal.contains('Buy');
+    final color = isBuy ? const Color(0xFF00C897) : const Color(0xFFFF5252);
+    final label = isBuy ? 'Buy' : 'Sell';
     return SizedBox(
       width: w,
       child: Text(label,
-        style: TextStyle(color: color, fontSize: 11, fontWeight: signal.contains('Buy') || signal.contains('Sell') ? FontWeight.bold : FontWeight.normal),
+        style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.bold),
         overflow: TextOverflow.ellipsis),
     );
   }

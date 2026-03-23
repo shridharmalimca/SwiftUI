@@ -325,7 +325,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  final cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Zone', 'Signal', 'L.Signal', 'BB', 'StochRSI', 'Reversal', 'Fib', 'E${vm.ema1}/E${vm.ema2}', 'VWAP', 'EMA', 'Reason'];
+  final cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Zone', 'Signal', 'L.Signal', 'VWAP\u03c3', 'StochRSI', 'Reversal', 'Fib', 'E${vm.ema1}/E${vm.ema2}', 'VWAP', 'EMA', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -615,7 +615,7 @@ class _StrategyViewState extends State<StrategyView> {
             _bdZoneCell(c.zone,                  120, c.scoreBd),
             _bdSignalCell(c.signal, sigColor,     80, c.scoreBd),
             _bdCell(c.levelSignal,               170, c.scoreBd, 'lvl_sig', color: lsColor, bold: c.levelSignal.isNotEmpty),
-            _bbCell(c.bbSignal, 100),
+            _vwapBandCell(c.vwapBandSignal, 100),
             _stochRsiCell(c.stochRsiSignal, 80),
             _reversalCell(c.reversalSignal, 80),
             _fibCell(c.fibSignal, 120),
@@ -842,28 +842,28 @@ class _StrategyViewState extends State<StrategyView> {
     );
   }
 
-  // Bollinger Band signal cell
-  Widget _bbCell(String signal, double w) {
+  // VWAP σ band signal cell
+  Widget _vwapBandCell(String signal, double w) {
     if (signal.isEmpty) return SizedBox(width: w, child: const Text('—', style: TextStyle(color: Colors.white38, fontSize: 11)));
     final Color color;
-    if (signal.contains('Squeeze')) {
-      color = Colors.amber;
-    } else if (signal.contains('Rev Sell') || signal.contains('Ride Lower') || signal.contains('Expand Down')) {
+    if (signal.contains('Rev Sell') || signal.contains('+1σ Reject') || signal.contains('-2σ Ride')) {
       color = const Color(0xFFFF5252);
-    } else if (signal.contains('Rev Buy') || signal.contains('Ride Upper') || signal.contains('Expand Up')) {
+    } else if (signal.contains('Rev Buy') || signal.contains('-1σ Reject') || signal.contains('+2σ Ride')) {
       color = const Color(0xFF00C897);
-    } else if (signal.contains('Above')) {
-      color = const Color(0xFF81C784);
-    } else if (signal.contains('Below')) {
+    } else if (signal.contains('Above +1')) {
       color = const Color(0xFFEF9A9A);
+    } else if (signal.contains('Below -1')) {
+      color = const Color(0xFF81C784);
+    } else if (signal.contains('Above')) {
+      color = Colors.white54;
     } else {
       color = Colors.white54;
     }
-    final label = signal.replaceAll('🟢 ', '').replaceAll('🔴 ', '').replaceAll('🟡 ', '');
+    final label = signal.replaceAll('🟢 ', '').replaceAll('🔴 ', '');
     return SizedBox(
       width: w,
       child: Text(label,
-        style: TextStyle(color: color, fontSize: 11, fontWeight: signal.contains('Squeeze') || signal.contains('Rev') || signal.contains('Ride') ? FontWeight.bold : FontWeight.normal),
+        style: TextStyle(color: color, fontSize: 11, fontWeight: signal.contains('Rev') || signal.contains('Ride') || signal.contains('Reject') ? FontWeight.bold : FontWeight.normal),
         overflow: TextOverflow.ellipsis),
     );
   }

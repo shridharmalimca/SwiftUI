@@ -1501,91 +1501,59 @@ def _compute_rsi(closes: list, period: int = 14) -> float:
 
 
 
-# ── Bollinger Bands ───────────────────────────────────────────────────────────
+# ── VWAP Standard Deviation Bands ─────────────────────────────────────────────
 
-def _compute_bb(closes: list, period: int = 20, num_std: float = 2.0):
-    """Compute Bollinger Band values from a list of closes.
-    Returns (sma, upper, lower, bandwidth, pct_b) or None if not enough data."""
-    if len(closes) < period:
-        return None
-    window = closes[-period:]
-    sma = sum(window) / period
-    variance = sum((x - sma) ** 2 for x in window) / period
-    std = variance ** 0.5
-    upper = round(sma + num_std * std, 2)
-    lower = round(sma - num_std * std, 2)
-    bandwidth = round((upper - lower) / sma * 100, 3) if sma > 0 else 0
-    band_range = upper - lower
-    pct_b = round((closes[-1] - lower) / band_range * 100, 1) if band_range > 0 else 50.0
-    return {"sma": round(sma, 2), "upper": upper, "lower": lower,
-            "bandwidth": bandwidth, "pct_b": pct_b}
+def _vwap_band_signal(close: float, high: float, low: float,
+                      vwap: float, sigma: float) -> str:
+    """Generate VWAP σ band signal.
 
+    Bands:  +2σ (extreme OB), +1σ (mild OB), VWAP (fair), -1σ (mild OS), -2σ (extreme OS)
 
-def _bb_signal(bb: dict, close: float, high: float, low: float,
-               prev_bb: dict = None, prev_close: float = 0) -> str:
-    """Generate Bollinger Band signal.
-    
     Signals:
-      Squeeze       — bandwidth < 1.0% (low volatility, big move coming)
-      Touch Upper   — high touched upper band, close back inside (sell exhaustion)
-      Touch Lower   — low touched lower band, close back inside (buy exhaustion)
-      Ride Upper    — close above upper band (strong uptrend)
-      Ride Lower    — close below lower band (strong downtrend)
-      Expand Up     — bandwidth expanding + close above SMA (bullish expansion)
-      Expand Down   — bandwidth expanding + close below SMA (bearish expansion)
-      Above Mid     — close above SMA (mild bullish)
-      Below Mid     — close below SMA (mild bearish)
+      Rev Sell ↓   — high touched +2σ, close back inside (sell reversal)
+      Rev Buy ↑    — low touched -2σ, close back inside (buy reversal)
+      +2σ Ride     — close above +2σ (strong uptrend, no reversal)
+      -2σ Ride     — close below -2σ (strong downtrend, no reversal)
+      +1σ Reject   — high hit +1σ, closed back below (weak rally failed)
+      -1σ Reject   — low hit -1σ, closed back above (weak dip absorbed)
+      Above +1σ    — between +1σ and +2σ (overbought zone)
+      Below -1σ    — between -1σ and -2σ (oversold zone)
+      Above VWAP   — between VWAP and +1σ (mild bullish)
+      Below VWAP   — between -1σ and VWAP (mild bearish)
     """
-    if not bb:
+    if vwap <= 0 or sigma <= 0:
         return ""
-    upper = bb["upper"]
-    lower = bb["lower"]
-    sma = bb["sma"]
-    bw = bb["bandwidth"]
-    pct_b = bb["pct_b"]
-    
-    # Squeeze detection: bandwidth < 1.0%
-    if bw < 1.0:
-        return "\U0001f7e1 Squeeze"  # yellow circle
-    
-    # Band touch/pierce detection
-    touched_upper = high >= upper
-    touched_lower = low <= lower
-    close_inside = lower <= close <= upper
-    
-    # Riding bands (close outside)
-    if close > upper:
-        return "\U0001f7e2 Ride Upper"
-    if close < lower:
-        return "\U0001f534 Ride Lower"
-    
-    # Touch + reversal back inside (exhaustion)
-    if touched_upper and close_inside and close < high:
-        body_top = max(close, bb.get("open", close)) if "open" in bb else close
-        wick_ratio = (high - body_top) / (high - low) if high > low else 0
-        if wick_ratio >= 0.3 or pct_b < 85:
-            return "\U0001f534 Rev Sell \u2193"  # sell reversal — rejected at upper band
-    
-    if touched_lower and close_inside and close > low:
-        body_bot = min(close, bb.get("open", close)) if "open" in bb else close
-        wick_ratio = (body_bot - low) / (high - low) if high > low else 0
-        if wick_ratio >= 0.3 or pct_b > 15:
-            return "\U0001f7e2 Rev Buy \u2191"  # buy reversal — rejected at lower band
-    
-    # Expansion detection (bandwidth increasing vs previous)
-    if prev_bb and prev_bb.get("bandwidth", 0) > 0:
-        bw_chg = bw - prev_bb["bandwidth"]
-        if bw_chg > 0.1:  # expanding
-            if close > sma:
-                return "\U0001f7e2 Expand Up"
-            else:
-                return "\U0001f534 Expand Down"
-    
-    # Default: position relative to SMA
-    if close > sma:
-        return "Above Mid"
-    else:
-        return "Below Mid"
+    p2 = vwap + 2 * sigma
+    p1 = vwap + sigma
+    m1 = vwap - sigma
+    m2 = vwap - 2 * sigma
+
+    # Riding outside ±2σ (strong trend — don't fade)
+    if close > p2:
+        return "\U0001f7e2 +2\u03c3 Ride"
+    if close < m2:
+        return "\U0001f534 -2\u03c3 Ride"
+
+    # Touch ±2σ + close back inside = reversal
+    if high >= p2 and close < p2:
+        return "\U0001f534 Rev Sell \u2193"
+    if low <= m2 and close > m2:
+        return "\U0001f7e2 Rev Buy \u2191"
+
+    # ±1σ rejection (weaker reversal)
+    if high >= p1 and close < p1:
+        return "\U0001f534 +1\u03c3 Reject"
+    if low <= m1 and close > m1:
+        return "\U0001f7e2 -1\u03c3 Reject"
+
+    # Zone classification
+    if close > p1:
+        return "Above +1\u03c3"
+    if close < m1:
+        return "Below -1\u03c3"
+    if close > vwap:
+        return "Above VWAP"
+    return "Below VWAP"
 
 
 # ── Stochastic RSI ────────────────────────────────────────────────────────────
@@ -1696,11 +1664,11 @@ def _reversal_signal(candle: dict, prev_candle: dict = None) -> str:
     buy = 0
     sell = 0
 
-    # BB signal
-    bb = candle.get("bb_signal", "")
-    if "Rev Buy" in bb or "Touch Lower" in bb:
+    # VWAP σ band signal
+    vb = candle.get("vwap_band_signal", "")
+    if "Rev Buy" in vb or "-1\u03c3 Reject" in vb:
         buy += 1
-    elif "Rev Sell" in bb or "Touch Upper" in bb:
+    elif "Rev Sell" in vb or "+1\u03c3 Reject" in vb:
         sell += 1
 
     # Fib signal
@@ -2004,12 +1972,18 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
         # ── VWAP computation for REST path ──
         _cum_tp_vol = 0.0
         _cum_vol = 0.0
+        _cum_var_vol = 0.0  # cumulative Volume × (Price - VWAP)² for σ bands
         for i, c in enumerate(candles):
             tp = (c["high"] + c["low"] + c["close"]) / 3
             _cum_tp_vol += tp * c.get("volume", 0)
             _cum_vol += c.get("volume", 0)
             vwap_val = round(_cum_tp_vol / _cum_vol, 2) if _cum_vol > 0 else 0
             c["vwap"] = vwap_val
+            # Accumulate variance for σ bands
+            _cum_var_vol += c.get("volume", 0) * (tp - vwap_val) ** 2
+            _vwap_sigma = (_cum_var_vol / _cum_vol) ** 0.5 if _cum_vol > 0 else 0
+            c["vwap_band_signal"] = _vwap_band_signal(
+                c["close"], c["high"], c["low"], vwap_val, _vwap_sigma)
             c["vwap_signal"] = ""
             if vwap_val > 0 and c["close"] > 0:
                 prev_close = candles[i - 1]["close"] if i > 0 else 0
@@ -2083,22 +2057,6 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
                 c["ema1"] = round(_e1_val, 2)
                 c["ema2"] = round(_e2_val, 2)
                 c["ema_signal"] = _ema_signal(cl, _e1_val, _e2_val, ema1, ema2, c["high"], c["low"])
-
-        # ── Bollinger Bands (20-period SMA ± 2 std, seeded from prev days) ──
-        _bb_closes = list(_seed_closes)
-        for i, c in enumerate(candles):
-            _bb_closes.append(c["close"])
-            bb = _compute_bb(_bb_closes, period=20, num_std=2.0)
-            prev_bb = None
-            if i > 0:
-                prev_bb = candles[i - 1].get("_bb_data")
-            c["_bb_data"] = bb  # stash for next candle's prev_bb
-            prev_cl = candles[i - 1]["close"] if i > 0 else 0
-            c["bb_signal"] = _bb_signal(bb, c["close"], c["high"], c["low"],
-                                        prev_bb=prev_bb, prev_close=prev_cl)
-        # Clean up internal _bb_data
-        for c in candles:
-            c.pop("_bb_data", None)
 
         # ── Stochastic RSI (seeded from prev days + today closes) ──
         _stoch_closes = list(_seed_closes)
@@ -2844,7 +2802,8 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
         state = {"current": None, "closed_candles": [], "total_vol": 0,
                  "vol_at_candle_start": 0, "vwap_cum_tp_vol": 0, "vwap_cum_vol": 0,
                  "ema1_val": 0.0, "ema2_val": 0.0, "ema_count": 0,
-                 "rsi_closes": [], "bb_closes": [], "last_bb": None,
+                 "rsi_closes": [],
+                 "vwap_cum_var_vol": 0.0,
                  "last_stoch_rsi": None}
 
         # Seed EMA from previous days' candles for warm start
@@ -2867,7 +2826,6 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     state["ema2_val"] = _sc * _sm2 + state["ema2_val"] * (1 - _sm2)
                 state["ema_count"] = len(_seed_closes)
                 state["rsi_closes"] = list(_seed_closes)
-                state["bb_closes"] = list(_seed_closes)
         except Exception:
             pass  # fallback: start EMA from first candle
 
@@ -3004,6 +2962,14 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                         _uw = _v_hi - max(_v_op, _v_close)
                         if _uw / _v_cr >= 0.40:
                             enriched["vwap_signal"] = "\U0001f534 Sell Rej VWAP"
+            # ── VWAP σ band signal ──
+            if commit:
+                state["vwap_cum_var_vol"] += _v_vol * (_v_tp - _vwap_val) ** 2
+            _cum_vv = state["vwap_cum_var_vol"] + (0 if commit else _v_vol * (_v_tp - _vwap_val) ** 2)
+            _vwap_sigma = (_cum_vv / _cum_v) ** 0.5 if _cum_v > 0 else 0
+            enriched["vwap_band_signal"] = _vwap_band_signal(
+                _v_close, enriched.get("high", 0), enriched.get("low", 0),
+                _vwap_val, _vwap_sigma)
             # ── Dual EMA computation ──
             _e_close = enriched.get("close", 0)
             _e_m1 = 2 / (ema1 + 1)
@@ -3033,18 +2999,6 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             # Accumulate closes for StochRSI (must stay before StochRSI computation)
             if commit:
                 state["rsi_closes"].append(_e_close)
-            # ── Bollinger Bands computation ──
-            if commit:
-                state["bb_closes"].append(enriched["close"])
-            _bb_cl = state["bb_closes"] + ([enriched["close"]] if not commit else [])
-            _bb = _compute_bb(_bb_cl, period=20, num_std=2.0)
-            _prev_bb = state.get("last_bb")
-            enriched["bb_signal"] = _bb_signal(
-                _bb, enriched["close"], enriched.get("high", 0),
-                enriched.get("low", 0), prev_bb=_prev_bb,
-                prev_close=(state["closed_candles"][-1].get("close", 0) if state["closed_candles"] else 0))
-            if commit:
-                state["last_bb"] = _bb
             # ── Stochastic RSI computation ──
             # Uses rsi_closes (same source as RSI) — read-only for forming candles
             _stoch_cl = state["rsi_closes"] + ([enriched["close"]] if not commit else [])
@@ -3373,7 +3327,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                                              "buy_pressure": 50, "sell_pressure": 50, "flow": "—",
                                              "level_tag": "", "level_signal": "", "oi_signal": "—",
                                              "strong_score": 0, "strong_signal": "", "trade_action": "",
-                                             "ema_signal": "", "bb_signal": "", "stoch_rsi_signal": "", "reversal_signal": ""}
+                                             "ema_signal": "", "vwap_band_signal": "", "stoch_rsi_signal": "", "reversal_signal": ""}
                     elif cur_candle:
                         # Reuse last enriched candle but update OHLCV from current forming candle
                         enriched_live = state.get("last_enriched_live")

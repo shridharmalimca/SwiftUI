@@ -31,6 +31,7 @@ class CandleModel {
   final double ema1Val;
   final double ema2Val;
   final String bbSignal;
+  final String stochRsiSignal;
   final String reversalSignal;
 
   const CandleModel({
@@ -65,6 +66,7 @@ class CandleModel {
     this.ema1Val = 0,
     this.ema2Val = 0,
     this.bbSignal = '',
+    this.stochRsiSignal = '',
     this.reversalSignal = '',
   });
 
@@ -100,6 +102,7 @@ class CandleModel {
         ema1Val:      (j['ema1'] ?? 0).toDouble(),
         ema2Val:      (j['ema2'] ?? 0).toDouble(),
         bbSignal:     j['bb_signal'] ?? '',
+        stochRsiSignal: j['stoch_rsi_signal'] ?? '',
         reversalSignal: j['reversal_signal'] ?? '',
       );
 }

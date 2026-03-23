@@ -1606,6 +1606,81 @@ def _bb_signal(bb: dict, close: float, high: float, low: float,
         return "Below Mid"
 
 
+# ── Stochastic RSI ────────────────────────────────────────────────────────────
+
+def _compute_stoch_rsi(closes: list, rsi_period: int = 14, stoch_period: int = 14,
+                       k_smooth: int = 3, d_smooth: int = 3):
+    """Compute Stochastic RSI %K and %D from a list of closes.
+    Returns {'k': float, 'd': float} or None if not enough data.
+    Needs rsi_period + stoch_period + k_smooth + d_smooth - 2 closes minimum."""
+    min_len = rsi_period + stoch_period + k_smooth + d_smooth
+    if len(closes) < min_len:
+        return None
+    # Compute RSI series for each suffix of closes
+    rsi_series = []
+    for end in range(rsi_period + 1, len(closes) + 1):
+        rsi_series.append(_compute_rsi(closes[:end], rsi_period))
+    # Need at least stoch_period RSI values
+    if len(rsi_series) < stoch_period:
+        return None
+    # Apply stochastic formula to RSI series → raw StochRSI
+    raw = []
+    for i in range(stoch_period - 1, len(rsi_series)):
+        window = rsi_series[i - stoch_period + 1:i + 1]
+        lo = min(window)
+        hi = max(window)
+        if hi - lo > 0:
+            raw.append((rsi_series[i] - lo) / (hi - lo) * 100)
+        else:
+            raw.append(50.0)
+    if len(raw) < k_smooth:
+        return None
+    # %K = SMA of raw StochRSI
+    k_vals = []
+    for i in range(k_smooth - 1, len(raw)):
+        k_vals.append(sum(raw[i - k_smooth + 1:i + 1]) / k_smooth)
+    if len(k_vals) < d_smooth:
+        return None
+    # %D = SMA of %K
+    d_vals = []
+    for i in range(d_smooth - 1, len(k_vals)):
+        d_vals.append(sum(k_vals[i - d_smooth + 1:i + 1]) / d_smooth)
+    return {"k": round(k_vals[-1], 1), "d": round(d_vals[-1], 1)}
+
+
+def _stoch_rsi_signal(sr: dict, prev_sr: dict = None) -> str:
+    """Generate Stochastic RSI signal from %K/%D values.
+    Buy:  %K crosses above %D in oversold zone (<20)
+    Sell: %K crosses below %D in overbought zone (>80)
+    """
+    if not sr:
+        return ""
+    k, d = sr["k"], sr["d"]
+    prev_k = prev_sr["k"] if prev_sr else None
+    prev_d = prev_sr["d"] if prev_sr else None
+    # Crossover detection (needs previous values)
+    if prev_k is not None and prev_d is not None:
+        was_below = prev_k <= prev_d
+        was_above = prev_k >= prev_d
+        now_above = k > d
+        now_below = k < d
+        if was_below and now_above and k <= 25:
+            return "\U0001f7e2 Buy"
+        if was_above and now_below and k >= 75:
+            return "\U0001f534 Sell"
+        # Near extreme zones without crossover
+        if was_below and now_above and k <= 40:
+            return "\U0001f7e2 Lean Buy"
+        if was_above and now_below and k >= 60:
+            return "\U0001f534 Lean Sell"
+    # Zone-only signals (no crossover data)
+    if k <= 10:
+        return "Oversold"
+    if k >= 90:
+        return "Overbought"
+    return ""
+
+
 def _rsi_divergence(candles: list, idx: int, lookback: int = 5) -> str:
     """Detect RSI divergence and momentum at candle index `idx`.
     
@@ -2214,6 +2289,18 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
         # Clean up internal _bb_data
         for c in candles:
             c.pop("_bb_data", None)
+
+        # ── Stochastic RSI (seeded from prev days + today closes) ──
+        _stoch_closes = list(_seed_closes)
+        _prev_stoch = None
+        for i, c in enumerate(candles):
+            _stoch_closes.append(c["close"])
+            sr = _compute_stoch_rsi(_stoch_closes)
+            c["stoch_rsi_signal"] = _stoch_rsi_signal(sr, _prev_stoch)
+            c["_stoch_data"] = sr
+            _prev_stoch = sr
+        for c in candles:
+            c.pop("_stoch_data", None)
 
         # RSI divergence + momentum (needs all RSI values computed first)
         for i, c in enumerate(candles):
@@ -2952,7 +3039,8 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
         state = {"current": None, "closed_candles": [], "total_vol": 0,
                  "vol_at_candle_start": 0, "vwap_cum_tp_vol": 0, "vwap_cum_vol": 0,
                  "ema1_val": 0.0, "ema2_val": 0.0, "ema_count": 0,
-                 "rsi_closes": [], "bb_closes": [], "last_bb": None}
+                 "rsi_closes": [], "bb_closes": [], "last_bb": None,
+                 "last_stoch_rsi": None}
 
         # Seed EMA from previous days' candles for warm start
         try:
@@ -3163,6 +3251,14 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                 prev_close=(state["closed_candles"][-1].get("close", 0) if state["closed_candles"] else 0))
             if commit:
                 state["last_bb"] = _bb
+            # ── Stochastic RSI computation ──
+            # Uses rsi_closes (same source as RSI) — read-only for forming candles
+            _stoch_cl = state["rsi_closes"] + ([enriched["close"]] if not commit else [])
+            _sr = _compute_stoch_rsi(_stoch_cl)
+            _prev_sr = state.get("last_stoch_rsi")
+            enriched["stoch_rsi_signal"] = _stoch_rsi_signal(_sr, _prev_sr)
+            if commit:
+                state["last_stoch_rsi"] = _sr
             # Level proximity + S/R flip (skip for forming candles — expensive and only meaningful on close)
             if not commit:
                 _last_committed = state["closed_candles"][-1] if state["closed_candles"] else {}
@@ -3485,7 +3581,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                                              "buy_pressure": 50, "sell_pressure": 50, "flow": "—",
                                              "level_tag": "", "level_signal": "", "oi_signal": "—",
                                              "strong_score": 0, "strong_signal": "", "trade_action": "",
-                                             "ema_signal": "", "rsi": -1, "rsi_signal": "", "rsi_divergence": "", "rsi_trade_signal": "", "bb_signal": "", "reversal_signal": ""}
+                                             "ema_signal": "", "rsi": -1, "rsi_signal": "", "rsi_divergence": "", "rsi_trade_signal": "", "bb_signal": "", "stoch_rsi_signal": "", "reversal_signal": ""}
                     elif cur_candle:
                         # Reuse last enriched candle but update OHLCV from current forming candle
                         enriched_live = state.get("last_enriched_live")

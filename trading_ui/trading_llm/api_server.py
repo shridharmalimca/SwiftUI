@@ -1507,26 +1507,37 @@ def _vwap_band_signal(close: float, high: float, low: float,
                       vwap: float, sigma: float) -> str:
     """Generate VWAP σ band signal.
 
-    Bands:  +2σ (extreme OB), +1σ (mild OB), VWAP (fair), -1σ (mild OS), -2σ (extreme OS)
+    Bands:  +3σ (extreme), +2σ (OB), +1σ (mild OB), VWAP (fair),
+            -1σ (mild OS), -2σ (OS), -3σ (extreme)
 
-    Signals:
-      Rev Sell ↓   — high touched +2σ, close back inside (sell reversal)
-      Rev Buy ↑    — low touched -2σ, close back inside (buy reversal)
-      +2σ Ride     — close above +2σ (strong uptrend, no reversal)
-      -2σ Ride     — close below -2σ (strong downtrend, no reversal)
-      +1σ Reject   — high hit +1σ, closed back below (weak rally failed)
-      -1σ Reject   — low hit -1σ, closed back above (weak dip absorbed)
-      Above +1σ    — between +1σ and +2σ (overbought zone)
-      Below -1σ    — between -1σ and -2σ (oversold zone)
-      Above VWAP   — between VWAP and +1σ (mild bullish)
-      Below VWAP   — between -1σ and VWAP (mild bearish)
+    Signals (highest priority first):
+      ±3σ Ride     — close outside ±3σ (parabolic move)
+      Rev Sell/Buy — touch ±3σ, close back inside (strong reversal)
+      ±2σ Ride     — close outside ±2σ (strong trend)
+      Rev Sell/Buy — touch ±2σ, close back inside (reversal)
+      ±1σ Reject   — touch ±1σ, close back inside (weak reversal)
+      Zone labels  — positional info with (Buy)/(Sell)
     """
     if vwap <= 0 or sigma <= 0:
         return ""
+    p3 = vwap + 3 * sigma
     p2 = vwap + 2 * sigma
     p1 = vwap + sigma
     m1 = vwap - sigma
     m2 = vwap - 2 * sigma
+    m3 = vwap - 3 * sigma
+
+    # Riding outside ±3σ (parabolic — extreme trend)
+    if close > p3:
+        return "\U0001f7e2 +3\u03c3 Ride (Buy)"
+    if close < m3:
+        return "\U0001f534 -3\u03c3 Ride (Sell)"
+
+    # Touch ±3σ + close back inside = strong reversal
+    if high >= p3 and close < p3:
+        return "\U0001f534 Rev Sell \u2193 3\u03c3"
+    if low <= m3 and close > m3:
+        return "\U0001f7e2 Rev Buy \u2191 3\u03c3"
 
     # Riding outside ±2σ (strong trend — don't fade)
     if close > p2:
@@ -1547,6 +1558,10 @@ def _vwap_band_signal(close: float, high: float, low: float,
         return "\U0001f7e2 -1\u03c3 Reject (Buy)"
 
     # Zone classification
+    if close > p2:
+        return "Above +2\u03c3 (Sell)"
+    if close < m2:
+        return "Below -2\u03c3 (Buy)"
     if close > p1:
         return "Above +1\u03c3 (Sell)"
     if close < m1:

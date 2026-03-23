@@ -800,9 +800,9 @@ class _StrategyViewState extends State<StrategyView> {
     final Color color;
     if (signal.contains('Squeeze')) {
       color = Colors.amber;
-    } else if (signal.contains('Touch Upper') || signal.contains('Ride Lower') || signal.contains('Expand Down')) {
+    } else if (signal.contains('Rev Sell') || signal.contains('Ride Lower') || signal.contains('Expand Down')) {
       color = const Color(0xFFFF5252);
-    } else if (signal.contains('Touch Lower') || signal.contains('Ride Upper') || signal.contains('Expand Up')) {
+    } else if (signal.contains('Rev Buy') || signal.contains('Ride Upper') || signal.contains('Expand Up')) {
       color = const Color(0xFF00C897);
     } else if (signal.contains('Above')) {
       color = const Color(0xFF81C784);
@@ -815,7 +815,7 @@ class _StrategyViewState extends State<StrategyView> {
     return SizedBox(
       width: w,
       child: Text(label,
-        style: TextStyle(color: color, fontSize: 11, fontWeight: signal.contains('Squeeze') || signal.contains('Touch') || signal.contains('Ride') ? FontWeight.bold : FontWeight.normal),
+        style: TextStyle(color: color, fontSize: 11, fontWeight: signal.contains('Squeeze') || signal.contains('Rev') || signal.contains('Ride') ? FontWeight.bold : FontWeight.normal),
         overflow: TextOverflow.ellipsis),
     );
   }

@@ -1582,13 +1582,13 @@ def _bb_signal(bb: dict, close: float, high: float, low: float,
         body_top = max(close, bb.get("open", close)) if "open" in bb else close
         wick_ratio = (high - body_top) / (high - low) if high > low else 0
         if wick_ratio >= 0.3 or pct_b < 85:
-            return "\U0001f534 Touch Upper"  # sell exhaustion
+            return "\U0001f534 Rev Sell \u2193"  # sell reversal — rejected at upper band
     
     if touched_lower and close_inside and close > low:
         body_bot = min(close, bb.get("open", close)) if "open" in bb else close
         wick_ratio = (body_bot - low) / (high - low) if high > low else 0
         if wick_ratio >= 0.3 or pct_b > 15:
-            return "\U0001f7e2 Touch Lower"  # buy exhaustion
+            return "\U0001f7e2 Rev Buy \u2191"  # buy reversal — rejected at lower band
     
     # Expansion detection (bandwidth increasing vs previous)
     if prev_bb and prev_bb.get("bandwidth", 0) > 0:

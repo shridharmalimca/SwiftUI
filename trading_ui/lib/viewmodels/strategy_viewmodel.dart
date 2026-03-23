@@ -337,12 +337,16 @@ class StrategyViewModel extends ChangeNotifier {
 
     final isBuy  = fib.contains('Buy') && !fib.contains('Sell');
     final isSell = fib.contains('Sell') && !fib.contains('Buy');
-    if (!isBuy && !isSell) return;
+    if (!isBuy && !isSell) {
+      debugPrint('[FIB TRADE] skip: neither Buy nor Sell');
+      return;
+    }
 
     final isContinue = fib.contains('Continue');
     final isFlip     = fib.contains('Flip');
     final wantType = isSell ? 'CE' : 'PE';
     final oppositeType = wantType == 'CE' ? 'PE' : 'CE';
+    debugPrint('[FIB TRADE] direction=$wantType isContinue=$isContinue isFlip=$isFlip');
 
     // Close opposite trades on new signal or Flip (only if enabled)
     if (_liveCloseOnOpp) {
@@ -361,18 +365,28 @@ class StrategyViewModel extends ChangeNotifier {
     }
 
     // Only place new trades on actual Buy/Sell (not Continue)
-    if (isContinue) return;
+    if (isContinue) {
+      debugPrint('[FIB TRADE] skip: Continue signal');
+      return;
+    }
 
-    // Anti-pyramid: skip if same type trade already open
+    // Anti-pyramid: skip if same type non-hedge trade already open
     final hasSameOpen = _stepTrades.any(
       (t) => t['option_type'] == wantType &&
+             t['is_hedge'] != true &&
              (t['status'] == 'OPEN' || t['exit_time'] == candle.time));
-    if (hasSameOpen) return;
+    if (hasSameOpen) {
+      debugPrint('[FIB TRADE] skip: anti-pyramid ($wantType already open)');
+      return;
+    }
 
     // Use real option price from live strikes API
     final strike = wantType == 'CE' ? liveCeStrike : livePeStrike;
     final entryPrice = wantType == 'CE' ? liveCeLtp : livePeLtp;
-    if (entryPrice <= 0 || strike <= 0) return;
+    if (entryPrice <= 0 || strike <= 0) {
+      debugPrint('[FIB TRADE] skip: no price/strike (strike=$strike ltp=$entryPrice)');
+      return;
+    }
 
     _stepTrades.add({
       'option_type': wantType,
@@ -459,16 +473,16 @@ class StrategyViewModel extends ChangeNotifier {
       final optType = t['option_type'];
       final isHedge = t['is_hedge'] == true;
 
-      // Only update price if the trade's strike matches the current live strike
-      // Otherwise the WS streams a different option — stale price is safer
+      // Update price if the trade's strike matches the current live strike
       final tradeStrike = (t['strike'] as num?)?.toInt() ?? 0;
       final liveStrike = optType == 'CE' ? liveCeStrike : livePeStrike;
       final currentOptPrice = optType == 'CE' ? liveCeLtp : livePeLtp;
 
-      if (!isHedge && tradeStrike == liveStrike && currentOptPrice > 0) {
+      if (tradeStrike == liveStrike && currentOptPrice > 0) {
         t['current_price'] = currentOptPrice;
       }
-      // If strike doesn't match, current_price stays at last known value
+      // Hedge trades at different strikes won't get price updates from WS
+      // (the WS only streams the selling strike). current_price stays at entry.
 
       final curPrice = (t['current_price'] as num?)?.toDouble() ?? entry;
       final qty = (t['qty'] as num?)?.toInt() ?? 1;

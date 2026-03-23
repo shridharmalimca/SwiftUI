@@ -339,7 +339,7 @@ class _StrategyViewState extends State<StrategyView> {
               scrollDirection: Axis.horizontal,
               controller: _hScrollCtrl,
               child: SizedBox(
-                width: 1965,
+                width: 1995,
               child: Column(
                 children: [
                   _tableRow(cells: cols, header: true),
@@ -564,7 +564,7 @@ class _StrategyViewState extends State<StrategyView> {
               _cell(cells[5], 120,  header: header),   // Zone
               _cell(cells[6], 80,   header: header),   // Signal
               _cell(cells[7], 170,  header: header),   // L.Signal
-              _cell(cells[8], 100,  header: header),   // BB
+              _cell(cells[8], 130,  header: header),   // VWAPσ
               _cell(cells[9], 80,   header: header),   // StochRSI
               _cell(cells[10], 80,  header: header),   // Reversal
               _cell(cells[11], 120,  header: header),  // Fib
@@ -615,7 +615,7 @@ class _StrategyViewState extends State<StrategyView> {
             _bdZoneCell(c.zone,                  120, c.scoreBd),
             _bdSignalCell(c.signal, sigColor,     80, c.scoreBd),
             _bdCell(c.levelSignal,               170, c.scoreBd, 'lvl_sig', color: lsColor, bold: c.levelSignal.isNotEmpty),
-            _vwapBandCell(c.vwapBandSignal, 100),
+            _vwapBandCell(c.vwapBandSignal, 130),
             _stochRsiCell(c.stochRsiSignal, 80),
             _reversalCell(c.reversalSignal, 80),
             _fibCell(c.fibSignal, 120),
@@ -846,16 +846,10 @@ class _StrategyViewState extends State<StrategyView> {
   Widget _vwapBandCell(String signal, double w) {
     if (signal.isEmpty) return SizedBox(width: w, child: const Text('—', style: TextStyle(color: Colors.white38, fontSize: 11)));
     final Color color;
-    if (signal.contains('Rev Sell') || signal.contains('+1σ Reject') || signal.contains('-2σ Ride')) {
+    if (signal.contains('(Sell)') || signal.contains('Rev Sell')) {
       color = const Color(0xFFFF5252);
-    } else if (signal.contains('Rev Buy') || signal.contains('-1σ Reject') || signal.contains('+2σ Ride')) {
+    } else if (signal.contains('(Buy)') || signal.contains('Rev Buy')) {
       color = const Color(0xFF00C897);
-    } else if (signal.contains('Above +1')) {
-      color = const Color(0xFFEF9A9A);
-    } else if (signal.contains('Below -1')) {
-      color = const Color(0xFF81C784);
-    } else if (signal.contains('Above')) {
-      color = Colors.white54;
     } else {
       color = Colors.white54;
     }

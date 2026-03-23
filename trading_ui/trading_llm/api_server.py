@@ -1530,9 +1530,9 @@ def _vwap_band_signal(close: float, high: float, low: float,
 
     # Riding outside ±2σ (strong trend — don't fade)
     if close > p2:
-        return "\U0001f7e2 +2\u03c3 Ride"
+        return "\U0001f7e2 +2\u03c3 Ride (Buy)"
     if close < m2:
-        return "\U0001f534 -2\u03c3 Ride"
+        return "\U0001f534 -2\u03c3 Ride (Sell)"
 
     # Touch ±2σ + close back inside = reversal
     if high >= p2 and close < p2:
@@ -1542,18 +1542,18 @@ def _vwap_band_signal(close: float, high: float, low: float,
 
     # ±1σ rejection (weaker reversal)
     if high >= p1 and close < p1:
-        return "\U0001f534 +1\u03c3 Reject"
+        return "\U0001f534 +1\u03c3 Reject (Sell)"
     if low <= m1 and close > m1:
-        return "\U0001f7e2 -1\u03c3 Reject"
+        return "\U0001f7e2 -1\u03c3 Reject (Buy)"
 
     # Zone classification
     if close > p1:
-        return "Above +1\u03c3"
+        return "Above +1\u03c3 (Sell)"
     if close < m1:
-        return "Below -1\u03c3"
+        return "Below -1\u03c3 (Buy)"
     if close > vwap:
-        return "Above VWAP"
-    return "Below VWAP"
+        return "Above VWAP (Buy)"
+    return "Below VWAP (Sell)"
 
 
 # ── Stochastic RSI ────────────────────────────────────────────────────────────

@@ -1768,6 +1768,113 @@ def _rsi_trade_signal(candle: dict) -> None:
         candle["rsi_trade_signal"] = ("Rising ↑" if "Rising" in rsi_div else "Falling ↓") if arrow else ""
 
 
+def _reversal_signal(candle: dict, prev_candle: dict = None) -> str:
+    """Detect high-probability reversal from confluence of Camarilla + BB + Fib + RSI + Vol + OI + VWAP + EMA.
+
+    Returns '\U0001f7e2 Buy' or '\U0001f534 Sell' when enough signals align at a key level,
+    or '' when no reversal detected.
+
+    At key Camarilla level (S3-S5/H3-H5 or False BO/BD): need 2+ confirmations.
+    Away from key level: need 4+ confirmations (very strong confluence only).
+    """
+    level_tag = candle.get("level_tag", "")
+    level_signal = candle.get("level_signal", "")
+
+    # Identify if price is at a key Camarilla reversal level
+    at_support = False   # near support → potential buy reversal
+    at_resist = False    # near resistance → potential sell reversal
+    for tag in ("S3", "S4", "S5"):
+        if tag in level_tag:
+            at_support = True
+    for tag in ("H3", "H4", "H5"):
+        if tag in level_tag:
+            at_resist = True
+    # False breakout/breakdown = reversal at level
+    if "False BO" in level_signal:
+        at_resist = True
+    if "False BD" in level_signal:
+        at_support = True
+
+    at_key_level = at_support or at_resist
+
+    # Count buy/sell confluence from other indicators
+    buy = 0
+    sell = 0
+
+    # BB signal
+    bb = candle.get("bb_signal", "")
+    if "Rev Buy" in bb or "Touch Lower" in bb:
+        buy += 1
+    elif "Rev Sell" in bb or "Touch Upper" in bb:
+        sell += 1
+
+    # Fib signal
+    fib = candle.get("fib_signal", "")
+    if "Buy" in fib and "Sell" not in fib:
+        buy += 1
+    elif "Sell" in fib and "Buy" not in fib:
+        sell += 1
+
+    # RSI extreme + divergence
+    rsi = candle.get("rsi", -1)
+    rsi_div = candle.get("rsi_divergence", "")
+    if rsi >= 0:
+        if rsi <= 30:
+            buy += 1
+        elif rsi >= 70:
+            sell += 1
+    if "Bull Div" in rsi_div:
+        buy += 1
+    elif "Bear Div" in rsi_div:
+        sell += 1
+
+    # VWAP signal
+    vwap = candle.get("vwap_signal", "")
+    if "Buy Rej" in vwap or "BO VWAP" in vwap:
+        buy += 1
+    elif "Sell Rej" in vwap or "BD VWAP" in vwap:
+        sell += 1
+
+    # OI signal
+    oi = candle.get("oi_signal", "")
+    if "Short Cover" in oi or "Long Build" in oi:
+        buy += 1
+    elif "Long Unwind" in oi or "Short Build" in oi:
+        sell += 1
+
+    # Volume divergence (price vs volume direction mismatch)
+    if prev_candle:
+        cur_cl = candle.get("close", 0)
+        prev_cl = prev_candle.get("close", 0)
+        cur_vol = candle.get("volume", 0)
+        prev_vol = prev_candle.get("volume", 0)
+        if prev_vol > 0 and cur_cl > prev_cl and cur_vol < prev_vol * 0.8:
+            sell += 1  # price up but volume drying = sell warning
+        elif prev_vol > 0 and cur_cl < prev_cl and cur_vol < prev_vol * 0.8:
+            buy += 1   # price down but volume drying = buy warning
+
+    # EMA signal
+    ema = candle.get("ema_signal", "")
+    if "Bull" in ema or "Cross Up" in ema or "Above" in ema:
+        buy += 1
+    elif "Bear" in ema or "Cross Down" in ema or "Below" in ema:
+        sell += 1
+
+    # Decision thresholds
+    min_score = 2 if at_key_level else 4
+
+    if at_support and buy >= min_score:
+        return "\U0001f7e2 Buy"
+    if at_resist and sell >= min_score:
+        return "\U0001f534 Sell"
+    # Strong confluence even without key level
+    if buy >= 4:
+        return "\U0001f7e2 Buy"
+    if sell >= 4:
+        return "\U0001f534 Sell"
+    return ""
+
+
 def _fib_vwap_override(candle: dict) -> None:
     """Override fib_signal when L.Signal + VWAP confirm a direction.
 
@@ -2353,6 +2460,8 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             c["score_bd"] = bd
             _fib_vwap_override(c)  # L.Signal + VWAP → override fib_signal (after level_signal is set)
             _rsi_trade_signal(c)  # Combined Fib+VWAP+EMA+RSI signal
+            prev_c_rev = candles[i - 1] if i > 0 else None
+            c["reversal_signal"] = _reversal_signal(c, prev_c_rev)
 
         return {"symbol": sym, "interval": interval, "date": date_str, "candles": candles, "levels": lv.as_dict()}
     except Exception as e:
@@ -3222,6 +3331,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                 enriched["score_bd"] = _last_committed.get("score_bd", {})
                 enriched["fib_signal"] = _last_committed.get("fib_signal", "")
                 enriched["rsi_trade_signal"] = _last_committed.get("rsi_trade_signal", "")
+                enriched["reversal_signal"] = _last_committed.get("reversal_signal", "")
                 return enriched
             score, label, bd = _strong_signal(enriched, prev=prev_enriched, lv=lv)
             enriched["strong_score"] = score
@@ -3232,6 +3342,8 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             enriched["fib_signal"] = camarilla.fib_signal(lv, all_candles_so_far, len(all_candles_so_far) - 1)
             _fib_vwap_override(enriched)  # L.Signal + VWAP → override fib_signal
             _rsi_trade_signal(enriched)  # Combined Fib+VWAP+EMA+RSI signal
+            _prev_for_rev = state["closed_candles"][-1] if state["closed_candles"] else None
+            enriched["reversal_signal"] = _reversal_signal(enriched, _prev_for_rev)
             return enriched
 
         # ── Send historical candles using _ws_enrich_full ──
@@ -3373,7 +3485,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                                              "buy_pressure": 50, "sell_pressure": 50, "flow": "—",
                                              "level_tag": "", "level_signal": "", "oi_signal": "—",
                                              "strong_score": 0, "strong_signal": "", "trade_action": "",
-                                             "ema_signal": "", "rsi": -1, "rsi_signal": "", "rsi_divergence": "", "rsi_trade_signal": "", "bb_signal": ""}
+                                             "ema_signal": "", "rsi": -1, "rsi_signal": "", "rsi_divergence": "", "rsi_trade_signal": "", "bb_signal": "", "reversal_signal": ""}
                     elif cur_candle:
                         # Reuse last enriched candle but update OHLCV from current forming candle
                         enriched_live = state.get("last_enriched_live")

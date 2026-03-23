@@ -325,7 +325,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  final cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Zone', 'Signal', 'L.Signal', 'BB', 'RSI', 'Fib', 'E${vm.ema1}/E${vm.ema2}', 'VWAP', 'EMA', 'Reason'];
+  final cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Zone', 'Signal', 'L.Signal', 'BB', 'RSI', 'Reversal', 'Fib', 'E${vm.ema1}/E${vm.ema2}', 'VWAP', 'EMA', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -339,7 +339,7 @@ class _StrategyViewState extends State<StrategyView> {
               scrollDirection: Axis.horizontal,
               controller: _hScrollCtrl,
               child: SizedBox(
-                width: 1905,
+                width: 1985,
               child: Column(
                 children: [
                   _tableRow(cells: cols, header: true),
@@ -566,11 +566,12 @@ class _StrategyViewState extends State<StrategyView> {
               _cell(cells[7], 170,  header: header),   // L.Signal
               _cell(cells[8], 100,  header: header),   // BB
               _cell(cells[9], 100,  header: header),   // RSI
-              _cell(cells[10], 120,  header: header),  // Fib
-              _cell(cells[11], 110, header: header),   // EMA Val
-              _cell(cells[12], 100, header: header),   // VWAP
-              _cell(cells[13], 100, header: header),   // EMA
-              SizedBox(width: 200, child: Text(cells[14],
+              _cell(cells[10], 80,  header: header),   // Reversal
+              _cell(cells[11], 120,  header: header),  // Fib
+              _cell(cells[12], 110, header: header),   // EMA Val
+              _cell(cells[13], 100, header: header),   // VWAP
+              _cell(cells[14], 100, header: header),   // EMA
+              SizedBox(width: 200, child: Text(cells[15],
                   style: TextStyle(
                       color: header ? Colors.white70 : Colors.white54,
                       fontSize: header ? 11 : 12,
@@ -616,6 +617,7 @@ class _StrategyViewState extends State<StrategyView> {
             _bdCell(c.levelSignal,               170, c.scoreBd, 'lvl_sig', color: lsColor, bold: c.levelSignal.isNotEmpty),
             _bbCell(c.bbSignal, 100),
             _rsiCell(c.rsi, c.rsiTradeSignal,         100, c.scoreBd),
+            _reversalCell(c.reversalSignal, 80),
             _fibCell(c.fibSignal, 120),
             _emaValCell(c.ema1Val, c.ema2Val, 110),
             _vwapCell(c.vwapSignal, 100),
@@ -790,6 +792,28 @@ class _StrategyViewState extends State<StrategyView> {
               fontWeight: bold ? FontWeight.bold : FontWeight.normal)),
           TextSpan(text: ' ($v)', style: TextStyle(color: ptColor, fontSize: 9, fontWeight: FontWeight.bold)),
         ]),
+      ),
+    );
+  }
+
+  // Reversal confluence signal cell — only shows Buy/Sell when high-probability reversal detected
+  Widget _reversalCell(String signal, double w) {
+    if (signal.isEmpty) return SizedBox(width: w);
+    final isBuy = signal.contains('Buy');
+    final color = isBuy ? const Color(0xFF00C897) : const Color(0xFFFF5252);
+    final label = isBuy ? 'Buy' : 'Sell';
+    return SizedBox(
+      width: w,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.15),
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(color: color.withOpacity(0.5)),
+        ),
+        child: Text(label,
+          style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.bold),
+          textAlign: TextAlign.center),
       ),
     );
   }

@@ -433,14 +433,18 @@ class StrategyViewModel extends ChangeNotifier {
       final entry = (t['entry_price'] as num?)?.toDouble() ?? 0;
       if (entry <= 0) continue;
       final optType = t['option_type'];
-      final currentOptPrice = optType == 'CE' ? liveCeLtp : livePeLtp;
-      if (currentOptPrice <= 0) continue;
       final isHedge = t['is_hedge'] == true;
 
-      // Hedge trades don't track real-time price (far OTM, no streaming)
-      if (!isHedge) {
+      // Only update price if the trade's strike matches the current live strike
+      // Otherwise the WS streams a different option — stale price is safer
+      final tradeStrike = (t['strike'] as num?)?.toInt() ?? 0;
+      final liveStrike = optType == 'CE' ? liveCeStrike : livePeStrike;
+      final currentOptPrice = optType == 'CE' ? liveCeLtp : livePeLtp;
+
+      if (!isHedge && tradeStrike == liveStrike && currentOptPrice > 0) {
         t['current_price'] = currentOptPrice;
       }
+      // If strike doesn't match, current_price stays at last known value
 
       final curPrice = (t['current_price'] as num?)?.toDouble() ?? entry;
       final qty = (t['qty'] as num?)?.toInt() ?? 1;
@@ -453,9 +457,9 @@ class StrategyViewModel extends ChangeNotifier {
         // No TP/SL for hedge trades — stays until day end
       } else {
         // SELL trade P&L: (entry - current) * qty
-        final pnlPct = ((entry - currentOptPrice) / entry) * 100;
+        final pnlPct = ((entry - curPrice) / entry) * 100;
         t['pnl'] = pnlPct;
-        t['pnl_total'] = ((entry - currentOptPrice) * qty * 100).round() / 100.0;
+        t['pnl_total'] = ((entry - curPrice) * qty * 100).round() / 100.0;
         final maxProfit = (t['max_profit_pct'] as num?)?.toDouble() ?? 0;
         if (pnlPct > maxProfit) t['max_profit_pct'] = pnlPct;
         // Trailing SL: at 7% profit, lock 1.5% (covers charges), then trail 5.5% below peak
@@ -472,14 +476,14 @@ class StrategyViewModel extends ChangeNotifier {
         }
         final tpPrice = (t['tp_price'] as num?)?.toDouble() ?? 0;
         final slPrice = (t['sl_price'] as num?)?.toDouble() ?? double.infinity;
-        if (tpPrice > 0 && currentOptPrice <= tpPrice) {
+        if (tpPrice > 0 && curPrice <= tpPrice) {
           t['status'] = 'CLOSED';
-          t['exit_price'] = currentOptPrice;
-          t['exit_reason'] = 'TP HIT';
-        } else if (currentOptPrice >= slPrice) {
+          t['exit_price'] = curPrice;
+          t['exit_reason'] = 'TP HIT +${pnlPct.toStringAsFixed(1)}%';
+        } else if (curPrice >= slPrice) {
           t['status'] = 'CLOSED';
-          t['exit_price'] = currentOptPrice;
-          t['exit_reason'] = t['sl_trailing'] == true ? 'TRAIL SL' : 'SL HIT';
+          t['exit_price'] = curPrice;
+          t['exit_reason'] = '${t['sl_trailing'] == true ? 'TRAIL SL' : 'SL HIT'} ${pnlPct.toStringAsFixed(1)}%';
         }
       }
     }

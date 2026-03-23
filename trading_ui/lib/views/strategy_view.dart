@@ -48,7 +48,7 @@ class _StrategyViewState extends State<StrategyView> {
           // 1. Trade config card (horizontal)
           _buildTradeConfigCard(tvm),
           // 2. Positions card (collapsible) or step trades
-          if ((vm.stepperActive || vm.liveActive) && vm.stepTrades.isNotEmpty)
+          if (vm.stepTrades.isNotEmpty)
             _buildStepTradesCard(vm)
           else if (tvm.positions.isNotEmpty)
             _buildPositionsCard(tvm),
@@ -1377,9 +1377,9 @@ class _StrategyViewState extends State<StrategyView> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                     decoration: BoxDecoration(
-                      color: Colors.red.withOpacity(0.15),
+                      color: Colors.red.withValues(alpha: 0.15),
                       borderRadius: BorderRadius.circular(4),
-                      border: Border.all(color: Colors.red.withOpacity(0.4)),
+                      border: Border.all(color: Colors.red.withValues(alpha: 0.4)),
                     ),
                     child: const Row(mainAxisSize: MainAxisSize.min, children: [
                       Icon(Icons.delete_outline, color: Colors.redAccent, size: 12),

@@ -325,7 +325,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  final cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'RSI', 'Zone', 'Signal', 'L.Signal', 'Fib', 'E${vm.ema1}/E${vm.ema2}', 'VWAP', 'EMA', 'Reason'];
+  final cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Zone', 'Signal', 'L.Signal', 'RSI', 'Fib', 'E${vm.ema1}/E${vm.ema2}', 'VWAP', 'EMA', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -561,10 +561,10 @@ class _StrategyViewState extends State<StrategyView> {
               _cell(cells[2], 120,  header: header),   // Vol
               _cell(cells[3], 150,  header: header),   // Level
               _cell(cells[4], 150,  header: header),   // OI Activity
-              _cell(cells[5], 100,  header: header),   // RSI
-              _cell(cells[6], 120,  header: header),   // Zone
-              _cell(cells[7], 80,   header: header),   // Signal
-              _cell(cells[8], 170,  header: header),   // L.Signal
+              _cell(cells[5], 120,  header: header),   // Zone
+              _cell(cells[6], 80,   header: header),   // Signal
+              _cell(cells[7], 170,  header: header),   // L.Signal
+              _cell(cells[8], 100,  header: header),   // RSI
               _cell(cells[9], 120,  header: header),   // Fib
               _cell(cells[10], 110, header: header),   // EMA Val
               _cell(cells[11], 100, header: header),   // VWAP
@@ -610,10 +610,10 @@ class _StrategyViewState extends State<StrategyView> {
             _bdCell(c.volSignal != '—' ? c.volSignal : c.volume > 0 ? _fmtVol(c.volume) : '—', 120, c.scoreBd, 'volume', color: volColor),
             _bdCell2(c.levelTag,                 150, c.scoreBd, 'lvl_brk', 'flip', color: c.levelTag.contains('Fresh') ? const Color(0xFF00C897) : c.levelTag.contains('Flip') ? Colors.amber : c.levelTag.contains('Weak') ? const Color(0xFFFF5252) : Colors.white54, bold: c.levelTag.isNotEmpty),
             _bdCell(c.oiSignal,                  150, c.scoreBd, 'oi', color: oiColor, bold: !c.oiSignal.contains('—')),
-            _rsiCell(c.rsi, c.rsiTradeSignal,         100, c.scoreBd),
             _bdZoneCell(c.zone,                  120, c.scoreBd),
             _bdSignalCell(c.signal, sigColor,     80, c.scoreBd),
             _bdCell(c.levelSignal,               170, c.scoreBd, 'lvl_sig', color: lsColor, bold: c.levelSignal.isNotEmpty),
+            _rsiCell(c.rsi, c.rsiTradeSignal,         100, c.scoreBd),
             _fibCell(c.fibSignal, 120),
             _emaValCell(c.ema1Val, c.ema2Val, 110),
             _vwapCell(c.vwapSignal, 100),

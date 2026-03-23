@@ -425,10 +425,13 @@ class StrategyViewModel extends ChangeNotifier {
     }
 
     // Place hedge BUY trade (far OTM for margin benefit, no TP/SL)
+    // Skip if a hedge of the same option type is already open
+    final hasHedge = _stepTrades.any(
+      (t) => t['is_hedge'] == true && t['option_type'] == wantType && t['status'] == 'OPEN');
     final hedgeInfo = wantType == 'CE'
         ? _liveStrikeInfo['hedge_ce'] as Map<String, dynamic>?
         : _liveStrikeInfo['hedge_pe'] as Map<String, dynamic>?;
-    if (hedgeInfo != null) {
+    if (hedgeInfo != null && !hasHedge) {
       final hedgeStrike = (hedgeInfo['strike'] as num?)?.toInt() ?? 0;
       final hedgeLtp = (hedgeInfo['ltp'] as num?)?.toDouble() ?? 0;
       final hedgeSym = hedgeInfo['symbol'] ?? '';

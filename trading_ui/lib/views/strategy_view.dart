@@ -325,7 +325,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  final cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Zone', 'Signal', 'L.Signal', 'BB', 'StochRSI', 'RSI', 'Reversal', 'Fib', 'E${vm.ema1}/E${vm.ema2}', 'VWAP', 'EMA', 'Reason'];
+  final cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Zone', 'Signal', 'L.Signal', 'BB', 'StochRSI', 'Reversal', 'Fib', 'E${vm.ema1}/E${vm.ema2}', 'VWAP', 'EMA', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -339,7 +339,7 @@ class _StrategyViewState extends State<StrategyView> {
               scrollDirection: Axis.horizontal,
               controller: _hScrollCtrl,
               child: SizedBox(
-                width: 2065,
+                width: 1965,
               child: Column(
                 children: [
                   _tableRow(cells: cols, header: true),
@@ -566,13 +566,12 @@ class _StrategyViewState extends State<StrategyView> {
               _cell(cells[7], 170,  header: header),   // L.Signal
               _cell(cells[8], 100,  header: header),   // BB
               _cell(cells[9], 80,   header: header),   // StochRSI
-              _cell(cells[10], 100,  header: header),  // RSI
-              _cell(cells[11], 80,  header: header),   // Reversal
-              _cell(cells[12], 120,  header: header),  // Fib
-              _cell(cells[13], 110, header: header),   // EMA Val
-              _cell(cells[14], 100, header: header),   // VWAP
-              _cell(cells[15], 100, header: header),   // EMA
-              SizedBox(width: 200, child: Text(cells[16],
+              _cell(cells[10], 80,  header: header),   // Reversal
+              _cell(cells[11], 120,  header: header),  // Fib
+              _cell(cells[12], 110, header: header),   // EMA Val
+              _cell(cells[13], 100, header: header),   // VWAP
+              _cell(cells[14], 100, header: header),   // EMA
+              SizedBox(width: 200, child: Text(cells[15],
                   style: TextStyle(
                       color: header ? Colors.white70 : Colors.white54,
                       fontSize: header ? 11 : 12,
@@ -618,7 +617,6 @@ class _StrategyViewState extends State<StrategyView> {
             _bdCell(c.levelSignal,               170, c.scoreBd, 'lvl_sig', color: lsColor, bold: c.levelSignal.isNotEmpty),
             _bbCell(c.bbSignal, 100),
             _stochRsiCell(c.stochRsiSignal, 80),
-            _rsiCell(c.rsi, c.rsiTradeSignal,         100, c.scoreBd),
             _reversalCell(c.reversalSignal, 80),
             _fibCell(c.fibSignal, 120),
             _emaValCell(c.ema1Val, c.ema2Val, 110),
@@ -867,53 +865,6 @@ class _StrategyViewState extends State<StrategyView> {
       child: Text(label,
         style: TextStyle(color: color, fontSize: 11, fontWeight: signal.contains('Squeeze') || signal.contains('Rev') || signal.contains('Ride') ? FontWeight.bold : FontWeight.normal),
         overflow: TextOverflow.ellipsis),
-    );
-  }
-
-  // RSI cell — shows combined Fib+VWAP+EMA+RSI trade signal with RSI value
-  Widget _rsiCell(double rsi, String tradeSignal, double w, Map<String, int> bd) {
-    if (rsi < 0) return SizedBox(width: w, child: const Text('—', style: TextStyle(color: Colors.white38, fontSize: 11)));
-    final hasSignal = tradeSignal.isNotEmpty;
-    final isDivergence = tradeSignal.contains('Div');
-    final Color sigColor;
-    if (isDivergence) {
-      sigColor = tradeSignal.contains('Bear') ? Colors.amber : const Color(0xFF64B5F6);
-    } else if (tradeSignal.contains('Strong Buy')) {
-      sigColor = const Color(0xFF00C897);
-    } else if (tradeSignal.contains('Strong Sell')) {
-      sigColor = const Color(0xFFFF5252);
-    } else if (tradeSignal.contains('Buy')) {
-      sigColor = const Color(0xFF81C784);
-    } else if (tradeSignal.contains('Sell')) {
-      sigColor = const Color(0xFFEF9A9A);
-    } else if (tradeSignal.contains('Rising')) {
-      sigColor = const Color(0xFF81C784);
-    } else if (tradeSignal.contains('Falling')) {
-      sigColor = const Color(0xFFEF9A9A);
-    } else {
-      sigColor = Colors.white54;
-    }
-    final Color rsiColor = rsi >= 70 ? const Color(0xFFFF5252)
-        : rsi <= 30 ? const Color(0xFF00C897)
-        : Colors.white38;
-    final label = tradeSignal.replaceAll('🟢 ', '').replaceAll('🔴 ', '').replaceAll('⚠️ ', '');
-    return SizedBox(
-      width: w,
-      child: RichText(
-        overflow: TextOverflow.ellipsis,
-        text: TextSpan(children: [
-          if (hasSignal) TextSpan(
-            text: '$label ',
-            style: TextStyle(
-              color: sigColor,
-              fontSize: isDivergence ? 10 : 11,
-              fontWeight: FontWeight.bold,
-              backgroundColor: isDivergence ? sigColor.withValues(alpha: 0.15) : null,
-            ),
-          ),
-          TextSpan(text: '${rsi.toStringAsFixed(0)}', style: TextStyle(color: rsiColor, fontSize: hasSignal ? 9 : 12, fontWeight: hasSignal ? FontWeight.normal : FontWeight.bold)),
-        ]),
-      ),
     );
   }
 

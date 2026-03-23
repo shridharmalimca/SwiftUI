@@ -2937,149 +2937,154 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                 state["last_rsi_div"] = enriched["rsi_divergence"]
             else:
                 enriched["rsi_divergence"] = state.get("last_rsi_div", "")
-            # Level proximity + S/R flip
-            cl_ws = enriched.get("close", 0)
-            ws_lvls = sorted(
-                [(k, v) for k, v in lv.as_dict().items()
-                 if isinstance(v, (int, float)) and v > 0
-                 and k not in ("prev_high", "prev_low", "prev_close")],
-                key=lambda x: x[1])
-            # Remove PP if it overlaps/nearly overlaps a Camarilla level (0.15% tolerance)
-            _ws_pp = dict(ws_lvls).get("PP", 0)
-            if _ws_pp > 0:
-                _ws_pp_tol = _ws_pp * 0.0015
-                _ws_cam = [v for k, v in ws_lvls if k != "PP"]
-                if any(abs(_ws_pp - cv) <= _ws_pp_tol for cv in _ws_cam):
-                    ws_lvls = [(k, v) for k, v in ws_lvls if k != "PP"]
-            all_closed = state["closed_candles"]
-            enriched["level_tag"] = ""
-            if cl_ws > 0:
-                ws_threshold = cl_ws * 0.0007
-                ws_all_lvls = list(ws_lvls)
-                ws_mid_lvls = []
-                for li in range(len(ws_lvls) - 1):
-                    lo_n, lo_v = ws_lvls[li]
-                    hi_n, hi_v = ws_lvls[li + 1]
-                    ws_mid_lvls.append(("Mid %s-%s" % (lo_n, hi_n), (lo_v + hi_v) / 2))
-                ws_all_pts = ws_all_lvls + ws_mid_lvls
-                ws_all_pts.sort(key=lambda x: x[1])
-                if "lvl_history" not in state:
-                    state["lvl_history"] = {}
-                ws_lh = state["lvl_history"]
-                nearest_n = ""
-                nearest_d = float("inf")
-                for ln, lv_val in ws_all_pts:
-                    d = abs(cl_ws - lv_val)
-                    if d < nearest_d:
-                        nearest_d = d
-                        nearest_n = ln
-                    # Only update level history on committed (closed) candles
-                    if commit:
-                        if ln not in ws_lh:
-                            ws_lh[ln] = {"touched": False, "broken": False, "side_before": None, "touch_count": 0}
-                        lhi = ws_lh[ln]
-                        near = d <= ws_threshold
-                        crossed = enriched.get("low", 0) < lv_val < enriched.get("high", 0)
-                        if near or crossed:
-                            if not lhi["touched"]:
-                                lhi["touched"] = True
-                                lhi["touch_count"] = 1
-                            else:
-                                lhi["touch_count"] += 1
-                        if lhi["touched"]:
-                            if lhi["side_before"] is None and all_closed:
-                                pc = all_closed[-1].get("close", 0)
-                                if pc < lv_val:
-                                    lhi["side_before"] = "below"
-                                elif pc > lv_val:
-                                    lhi["side_before"] = "above"
-                            if lhi["side_before"] == "below" and cl_ws > lv_val + ws_threshold:
-                                lhi["broken"] = True
-                            elif lhi["side_before"] == "above" and cl_ws < lv_val - ws_threshold:
-                                lhi["broken"] = True
-                if nearest_d <= ws_threshold and nearest_n:
-                    lhi = ws_lh.get(nearest_n, {})
-                    tc = lhi.get("touch_count", 1)
-                    broken = lhi.get("broken", False)
-                    if broken:
-                        side_b = lhi.get("side_before")
-                        lv_val_n = dict(ws_all_pts).get(nearest_n, 0)
-                        if side_b == "above" and cl_ws < lv_val_n:
-                            enriched["level_tag"] = "%s Flip-R" % nearest_n
-                        else:
-                            enriched["level_tag"] = "%s Flip-S" % nearest_n
-                    elif tc == 1:
-                        enriched["level_tag"] = "%s Fresh" % nearest_n
-                    elif tc <= 3:
-                        enriched["level_tag"] = "%s Retest(%d)" % (nearest_n, tc)
-                    else:
-                        enriched["level_tag"] = "%s Weak(%d)" % (nearest_n, tc)
-            # Level Signal
-            enriched["level_signal"] = ""
-            if all_closed:
-                ws_prev_c = all_closed[-1]
-                ws_prev_cl = ws_prev_c.get("close", 0)
-                ws_cur_below = ws_cur_above = None
-                for nm, vl in ws_lvls:
-                    if vl <= cl_ws:
-                        ws_cur_below = (nm, vl)
-                    if vl >= cl_ws and ws_cur_above is None:
-                        ws_cur_above = (nm, vl)
-                ws_prev_below = ws_prev_above = None
-                for nm, vl in ws_lvls:
-                    if vl <= ws_prev_cl:
-                        ws_prev_below = (nm, vl)
-                    if vl >= ws_prev_cl and ws_prev_above is None:
-                        ws_prev_above = (nm, vl)
-                ws_was_rising = ws_prev_cl > ws_prev_c.get("open", ws_prev_cl)
-                ws_was_falling = ws_prev_cl < ws_prev_c.get("open", ws_prev_cl)
-                ws_cur_bull = cl_ws > enriched.get("open", cl_ws)
-                ws_cur_bear = cl_ws < enriched.get("open", cl_ws)
-                if ws_cur_above and ws_prev_above and ws_cur_below and ws_prev_below:
-                    if ws_cur_below[1] > ws_prev_below[1] and ws_cur_above[1] > ws_prev_above[1]:
-                        enriched["level_signal"] = "🟢 Breakout %s" % ws_prev_above[0]
-                    elif ws_cur_below[1] < ws_prev_below[1] and ws_cur_above[1] < ws_prev_above[1]:
-                        enriched["level_signal"] = "🔴 Breakdown %s" % ws_prev_below[0]
-                # False BO/BD: previous candle broke out/down, this candle reversed back
-                if not enriched["level_signal"]:
-                    ws_prev_sig = ws_prev_c.get("level_signal", "")
-                    if ws_prev_sig and "Breakout" in ws_prev_sig:
-                        bo_lvl_name = ws_prev_sig.split()[-1] if ws_prev_sig.split() else ""
-                        bo_lvl_val = dict(ws_lvls).get(bo_lvl_name, 0)
-                        if bo_lvl_val > 0 and cl_ws < bo_lvl_val:
-                            enriched["level_signal"] = "🔴 False BO %s(SELL)" % bo_lvl_name
-                    elif ws_prev_sig and "Breakdown" in ws_prev_sig and "False" not in ws_prev_sig:
-                        bd_lvl_name = ws_prev_sig.split()[-1] if ws_prev_sig.split() else ""
-                        bd_lvl_val = dict(ws_lvls).get(bd_lvl_name, 0)
-                        if bd_lvl_val > 0 and cl_ws > bd_lvl_val:
-                            enriched["level_signal"] = "🟢 False BD %s(BUY)" % bd_lvl_name
-                if not enriched["level_signal"]:
-                    ws_prev_sig = ws_prev_c.get("level_signal", "")
-                    if ws_prev_sig and ("Buy Rej" in ws_prev_sig or "Sell Rej" in ws_prev_sig):
-                        ws_rej_name = ws_prev_sig.split()[-1] if ws_prev_sig.split() else ""
-                        ws_rej_val = dict(ws_lvls).get(ws_rej_name, 0)
-                        if ws_rej_val > 0:
-                            if cl_ws < ws_rej_val:
-                                enriched["level_signal"] = "🔴 Rej Fail(SELL)"
-                            elif cl_ws > ws_rej_val:
-                                enriched["level_signal"] = "🟢 Rej Fail(BUY)"
-                if not enriched["level_signal"] and ws_cur_below and ws_cur_above and ws_cur_below[0] != ws_cur_above[0]:
-                    ws_rng = ws_cur_above[1] - ws_cur_below[1]
-                    ws_hi = enriched.get("high", cl_ws)
-                    ws_lo = enriched.get("low", cl_ws)
-                    ws_thr = cl_ws * 0.0007
-                    ws_p_cl = prev_enriched.get("close", cl_ws) if prev_enriched else cl_ws
-                    ws_p_opn = prev_enriched.get("open", ws_p_cl) if prev_enriched else cl_ws
-                    ws_prev_body_top = max(ws_p_opn, ws_p_cl)
-                    ws_prev_body_bot = min(ws_p_opn, ws_p_cl)
-                    if ws_rng > 0:
-                        ws_bp = (cl_ws - ws_cur_below[1]) / ws_rng * 100
-                        ws_wick_upper = abs(ws_hi - ws_cur_above[1]) <= ws_thr
-                        ws_wick_lower = abs(ws_lo - ws_cur_below[1]) <= ws_thr
-                        if ws_cur_bear and cl_ws < ws_prev_body_bot and (ws_wick_upper or (ws_was_rising and ws_bp >= 70)):
-                            enriched["level_signal"] = "🔴 Sell Rej %s" % ws_cur_above[0]
-                        elif ws_cur_bull and cl_ws > ws_prev_body_top and (ws_wick_lower or (ws_was_falling and ws_bp <= 30)):
-                            enriched["level_signal"] = "🟢 Buy Rej %s" % ws_cur_below[0]
+            # Level proximity + S/R flip (skip for forming candles — expensive and only meaningful on close)
+            if not commit:
+                _last_committed = state["closed_candles"][-1] if state["closed_candles"] else {}
+                enriched["level_tag"] = _last_committed.get("level_tag", "")
+                enriched["level_signal"] = _last_committed.get("level_signal", "")
+            if commit:
+              cl_ws = enriched.get("close", 0)
+              ws_lvls = sorted(
+                  [(k, v) for k, v in lv.as_dict().items()
+                   if isinstance(v, (int, float)) and v > 0
+                   and k not in ("prev_high", "prev_low", "prev_close")],
+                  key=lambda x: x[1])
+              # Remove PP if it overlaps/nearly overlaps a Camarilla level (0.15% tolerance)
+              _ws_pp = dict(ws_lvls).get("PP", 0)
+              if _ws_pp > 0:
+                  _ws_pp_tol = _ws_pp * 0.0015
+                  _ws_cam = [v for k, v in ws_lvls if k != "PP"]
+                  if any(abs(_ws_pp - cv) <= _ws_pp_tol for cv in _ws_cam):
+                      ws_lvls = [(k, v) for k, v in ws_lvls if k != "PP"]
+              all_closed = state["closed_candles"]
+              enriched["level_tag"] = ""
+              if cl_ws > 0:
+                  ws_threshold = cl_ws * 0.0007
+                  ws_all_lvls = list(ws_lvls)
+                  ws_mid_lvls = []
+                  for li in range(len(ws_lvls) - 1):
+                      lo_n, lo_v = ws_lvls[li]
+                      hi_n, hi_v = ws_lvls[li + 1]
+                      ws_mid_lvls.append(("Mid %s-%s" % (lo_n, hi_n), (lo_v + hi_v) / 2))
+                  ws_all_pts = ws_all_lvls + ws_mid_lvls
+                  ws_all_pts.sort(key=lambda x: x[1])
+                  if "lvl_history" not in state:
+                      state["lvl_history"] = {}
+                  ws_lh = state["lvl_history"]
+                  nearest_n = ""
+                  nearest_d = float("inf")
+                  for ln, lv_val in ws_all_pts:
+                      d = abs(cl_ws - lv_val)
+                      if d < nearest_d:
+                          nearest_d = d
+                          nearest_n = ln
+                      # Only update level history on committed (closed) candles
+                      if commit:
+                          if ln not in ws_lh:
+                              ws_lh[ln] = {"touched": False, "broken": False, "side_before": None, "touch_count": 0}
+                          lhi = ws_lh[ln]
+                          near = d <= ws_threshold
+                          crossed = enriched.get("low", 0) < lv_val < enriched.get("high", 0)
+                          if near or crossed:
+                              if not lhi["touched"]:
+                                  lhi["touched"] = True
+                                  lhi["touch_count"] = 1
+                              else:
+                                  lhi["touch_count"] += 1
+                          if lhi["touched"]:
+                              if lhi["side_before"] is None and all_closed:
+                                  pc = all_closed[-1].get("close", 0)
+                                  if pc < lv_val:
+                                      lhi["side_before"] = "below"
+                                  elif pc > lv_val:
+                                      lhi["side_before"] = "above"
+                              if lhi["side_before"] == "below" and cl_ws > lv_val + ws_threshold:
+                                  lhi["broken"] = True
+                              elif lhi["side_before"] == "above" and cl_ws < lv_val - ws_threshold:
+                                  lhi["broken"] = True
+                  if nearest_d <= ws_threshold and nearest_n:
+                      lhi = ws_lh.get(nearest_n, {})
+                      tc = lhi.get("touch_count", 1)
+                      broken = lhi.get("broken", False)
+                      if broken:
+                          side_b = lhi.get("side_before")
+                          lv_val_n = dict(ws_all_pts).get(nearest_n, 0)
+                          if side_b == "above" and cl_ws < lv_val_n:
+                              enriched["level_tag"] = "%s Flip-R" % nearest_n
+                          else:
+                              enriched["level_tag"] = "%s Flip-S" % nearest_n
+                      elif tc == 1:
+                          enriched["level_tag"] = "%s Fresh" % nearest_n
+                      elif tc <= 3:
+                          enriched["level_tag"] = "%s Retest(%d)" % (nearest_n, tc)
+                      else:
+                          enriched["level_tag"] = "%s Weak(%d)" % (nearest_n, tc)
+              # Level Signal
+              enriched["level_signal"] = ""
+              if all_closed:
+                  ws_prev_c = all_closed[-1]
+                  ws_prev_cl = ws_prev_c.get("close", 0)
+                  ws_cur_below = ws_cur_above = None
+                  for nm, vl in ws_lvls:
+                      if vl <= cl_ws:
+                          ws_cur_below = (nm, vl)
+                      if vl >= cl_ws and ws_cur_above is None:
+                          ws_cur_above = (nm, vl)
+                  ws_prev_below = ws_prev_above = None
+                  for nm, vl in ws_lvls:
+                      if vl <= ws_prev_cl:
+                          ws_prev_below = (nm, vl)
+                      if vl >= ws_prev_cl and ws_prev_above is None:
+                          ws_prev_above = (nm, vl)
+                  ws_was_rising = ws_prev_cl > ws_prev_c.get("open", ws_prev_cl)
+                  ws_was_falling = ws_prev_cl < ws_prev_c.get("open", ws_prev_cl)
+                  ws_cur_bull = cl_ws > enriched.get("open", cl_ws)
+                  ws_cur_bear = cl_ws < enriched.get("open", cl_ws)
+                  if ws_cur_above and ws_prev_above and ws_cur_below and ws_prev_below:
+                      if ws_cur_below[1] > ws_prev_below[1] and ws_cur_above[1] > ws_prev_above[1]:
+                          enriched["level_signal"] = "🟢 Breakout %s" % ws_prev_above[0]
+                      elif ws_cur_below[1] < ws_prev_below[1] and ws_cur_above[1] < ws_prev_above[1]:
+                          enriched["level_signal"] = "🔴 Breakdown %s" % ws_prev_below[0]
+                  # False BO/BD: previous candle broke out/down, this candle reversed back
+                  if not enriched["level_signal"]:
+                      ws_prev_sig = ws_prev_c.get("level_signal", "")
+                      if ws_prev_sig and "Breakout" in ws_prev_sig:
+                          bo_lvl_name = ws_prev_sig.split()[-1] if ws_prev_sig.split() else ""
+                          bo_lvl_val = dict(ws_lvls).get(bo_lvl_name, 0)
+                          if bo_lvl_val > 0 and cl_ws < bo_lvl_val:
+                              enriched["level_signal"] = "🔴 False BO %s(SELL)" % bo_lvl_name
+                      elif ws_prev_sig and "Breakdown" in ws_prev_sig and "False" not in ws_prev_sig:
+                          bd_lvl_name = ws_prev_sig.split()[-1] if ws_prev_sig.split() else ""
+                          bd_lvl_val = dict(ws_lvls).get(bd_lvl_name, 0)
+                          if bd_lvl_val > 0 and cl_ws > bd_lvl_val:
+                              enriched["level_signal"] = "🟢 False BD %s(BUY)" % bd_lvl_name
+                  if not enriched["level_signal"]:
+                      ws_prev_sig = ws_prev_c.get("level_signal", "")
+                      if ws_prev_sig and ("Buy Rej" in ws_prev_sig or "Sell Rej" in ws_prev_sig):
+                          ws_rej_name = ws_prev_sig.split()[-1] if ws_prev_sig.split() else ""
+                          ws_rej_val = dict(ws_lvls).get(ws_rej_name, 0)
+                          if ws_rej_val > 0:
+                              if cl_ws < ws_rej_val:
+                                  enriched["level_signal"] = "🔴 Rej Fail(SELL)"
+                              elif cl_ws > ws_rej_val:
+                                  enriched["level_signal"] = "🟢 Rej Fail(BUY)"
+                  if not enriched["level_signal"] and ws_cur_below and ws_cur_above and ws_cur_below[0] != ws_cur_above[0]:
+                      ws_rng = ws_cur_above[1] - ws_cur_below[1]
+                      ws_hi = enriched.get("high", cl_ws)
+                      ws_lo = enriched.get("low", cl_ws)
+                      ws_thr = cl_ws * 0.0007
+                      ws_p_cl = prev_enriched.get("close", cl_ws) if prev_enriched else cl_ws
+                      ws_p_opn = prev_enriched.get("open", ws_p_cl) if prev_enriched else cl_ws
+                      ws_prev_body_top = max(ws_p_opn, ws_p_cl)
+                      ws_prev_body_bot = min(ws_p_opn, ws_p_cl)
+                      if ws_rng > 0:
+                          ws_bp = (cl_ws - ws_cur_below[1]) / ws_rng * 100
+                          ws_wick_upper = abs(ws_hi - ws_cur_above[1]) <= ws_thr
+                          ws_wick_lower = abs(ws_lo - ws_cur_below[1]) <= ws_thr
+                          if ws_cur_bear and cl_ws < ws_prev_body_bot and (ws_wick_upper or (ws_was_rising and ws_bp >= 70)):
+                              enriched["level_signal"] = "🔴 Sell Rej %s" % ws_cur_above[0]
+                          elif ws_cur_bull and cl_ws > ws_prev_body_top and (ws_wick_lower or (ws_was_falling and ws_bp <= 30)):
+                              enriched["level_signal"] = "🟢 Buy Rej %s" % ws_cur_below[0]
             # Strong signal + trade action
             # Compute trend from last 3 closes (same as historical path)
             all_cl = state["closed_candles"]
@@ -3091,6 +3096,16 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     enriched["trend"] = "DOWN"
                 else:
                     enriched["trend"] = "FLAT"
+            # For forming candles (commit=False), skip expensive scoring/fib/override
+            # and carry forward signals from the last committed candle
+            if not commit:
+                _last_committed = state["closed_candles"][-1] if state["closed_candles"] else {}
+                enriched["strong_score"] = _last_committed.get("strong_score", 0)
+                enriched["strong_signal"] = _last_committed.get("strong_signal", "")
+                enriched["score_bd"] = _last_committed.get("score_bd", {})
+                enriched["fib_signal"] = _last_committed.get("fib_signal", "")
+                enriched["rsi_trade_signal"] = _last_committed.get("rsi_trade_signal", "")
+                return enriched
             score, label, bd = _strong_signal(enriched, prev=prev_enriched, lv=lv)
             enriched["strong_score"] = score
             enriched["strong_signal"] = label
@@ -3248,10 +3263,12 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     ltp_event = {
                         "type": "ltp", "ltp": price, "zone": zone,
                         "time": ts.strftime("%H:%M:%S"),
-                        "current_candle": enriched_live,
                         "ce_ltp": opt_state["ce_ltp"],
                         "pe_ltp": opt_state["pe_ltp"],
                     }
+                    # Only include full candle when freshly enriched (max 1x/sec)
+                    if cur_candle and _do_enrich and enriched_live:
+                        ltp_event["current_candle"] = enriched_live
                     try:
                         ltp_json = json.dumps(ltp_event, default=str)
                     except Exception:

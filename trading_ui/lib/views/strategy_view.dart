@@ -1371,6 +1371,24 @@ class _StrategyViewState extends State<StrategyView> {
                   ]);
                 }),
                 const Spacer(),
+                // Clear all trades button
+                GestureDetector(
+                  onTap: () => vm.clearAllTrades(),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.red.withOpacity(0.15),
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(color: Colors.red.withOpacity(0.4)),
+                    ),
+                    child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.delete_outline, color: Colors.redAccent, size: 12),
+                      SizedBox(width: 3),
+                      Text('Clear', style: TextStyle(color: Colors.redAccent, fontSize: 10, fontWeight: FontWeight.bold)),
+                    ]),
+                  ),
+                ),
+                const SizedBox(width: 10),
                 // Total P&L
                 Text('Total: ${vm.stepTotalPnl >= 0 ? "+" : ""}₹${vm.stepTotalPnl.toStringAsFixed(0)}',
                     style: TextStyle(

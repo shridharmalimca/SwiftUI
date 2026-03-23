@@ -158,6 +158,15 @@ class StrategyViewModel extends ChangeNotifier {
     } catch (_) {}
   }
 
+  Future<void> clearAllTrades() async {
+    _stepTrades.clear();
+    _stepTotalPnl = 0;
+    _stepMargin = 0;
+    await _saveTrades();
+    _statusMsg = 'All trades cleared';
+    notifyListeners();
+  }
+
   // ── Config setters ────────────────────────────────────────────────────────
 
   void setSymbol(String v)   { _symbol   = v.toUpperCase(); notifyListeners(); }

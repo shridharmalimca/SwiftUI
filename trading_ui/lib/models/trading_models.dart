@@ -30,6 +30,7 @@ class CandleModel {
   final String emaSignal;
   final double ema1Val;
   final double ema2Val;
+  final String bbSignal;
 
   const CandleModel({
     required this.time,
@@ -62,6 +63,7 @@ class CandleModel {
     this.emaSignal = '',
     this.ema1Val = 0,
     this.ema2Val = 0,
+    this.bbSignal = '',
   });
 
   factory CandleModel.fromJson(Map<String, dynamic> j) => CandleModel(
@@ -95,6 +97,7 @@ class CandleModel {
         emaSignal:    j['ema_signal'] ?? '',
         ema1Val:      (j['ema1'] ?? 0).toDouble(),
         ema2Val:      (j['ema2'] ?? 0).toDouble(),
+        bbSignal:     j['bb_signal'] ?? '',
       );
 }
 

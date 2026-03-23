@@ -1519,6 +1519,93 @@ def _rsi_signal(rsi: float) -> str:
     return "Neutral"
 
 
+# ── Bollinger Bands ───────────────────────────────────────────────────────────
+
+def _compute_bb(closes: list, period: int = 20, num_std: float = 2.0):
+    """Compute Bollinger Band values from a list of closes.
+    Returns (sma, upper, lower, bandwidth, pct_b) or None if not enough data."""
+    if len(closes) < period:
+        return None
+    window = closes[-period:]
+    sma = sum(window) / period
+    variance = sum((x - sma) ** 2 for x in window) / period
+    std = variance ** 0.5
+    upper = round(sma + num_std * std, 2)
+    lower = round(sma - num_std * std, 2)
+    bandwidth = round((upper - lower) / sma * 100, 3) if sma > 0 else 0
+    band_range = upper - lower
+    pct_b = round((closes[-1] - lower) / band_range * 100, 1) if band_range > 0 else 50.0
+    return {"sma": round(sma, 2), "upper": upper, "lower": lower,
+            "bandwidth": bandwidth, "pct_b": pct_b}
+
+
+def _bb_signal(bb: dict, close: float, high: float, low: float,
+               prev_bb: dict = None, prev_close: float = 0) -> str:
+    """Generate Bollinger Band signal.
+    
+    Signals:
+      Squeeze       — bandwidth < 1.0% (low volatility, big move coming)
+      Touch Upper   — high touched upper band, close back inside (sell exhaustion)
+      Touch Lower   — low touched lower band, close back inside (buy exhaustion)
+      Ride Upper    — close above upper band (strong uptrend)
+      Ride Lower    — close below lower band (strong downtrend)
+      Expand Up     — bandwidth expanding + close above SMA (bullish expansion)
+      Expand Down   — bandwidth expanding + close below SMA (bearish expansion)
+      Above Mid     — close above SMA (mild bullish)
+      Below Mid     — close below SMA (mild bearish)
+    """
+    if not bb:
+        return ""
+    upper = bb["upper"]
+    lower = bb["lower"]
+    sma = bb["sma"]
+    bw = bb["bandwidth"]
+    pct_b = bb["pct_b"]
+    
+    # Squeeze detection: bandwidth < 1.0%
+    if bw < 1.0:
+        return "\U0001f7e1 Squeeze"  # yellow circle
+    
+    # Band touch/pierce detection
+    touched_upper = high >= upper
+    touched_lower = low <= lower
+    close_inside = lower <= close <= upper
+    
+    # Riding bands (close outside)
+    if close > upper:
+        return "\U0001f7e2 Ride Upper"
+    if close < lower:
+        return "\U0001f534 Ride Lower"
+    
+    # Touch + reversal back inside (exhaustion)
+    if touched_upper and close_inside and close < high:
+        body_top = max(close, bb.get("open", close)) if "open" in bb else close
+        wick_ratio = (high - body_top) / (high - low) if high > low else 0
+        if wick_ratio >= 0.3 or pct_b < 85:
+            return "\U0001f534 Touch Upper"  # sell exhaustion
+    
+    if touched_lower and close_inside and close > low:
+        body_bot = min(close, bb.get("open", close)) if "open" in bb else close
+        wick_ratio = (body_bot - low) / (high - low) if high > low else 0
+        if wick_ratio >= 0.3 or pct_b > 15:
+            return "\U0001f7e2 Touch Lower"  # buy exhaustion
+    
+    # Expansion detection (bandwidth increasing vs previous)
+    if prev_bb and prev_bb.get("bandwidth", 0) > 0:
+        bw_chg = bw - prev_bb["bandwidth"]
+        if bw_chg > 0.1:  # expanding
+            if close > sma:
+                return "\U0001f7e2 Expand Up"
+            else:
+                return "\U0001f534 Expand Down"
+    
+    # Default: position relative to SMA
+    if close > sma:
+        return "Above Mid"
+    else:
+        return "Below Mid"
+
+
 def _rsi_divergence(candles: list, idx: int, lookback: int = 5) -> str:
     """Detect RSI divergence and momentum at candle index `idx`.
     
@@ -2004,6 +2091,22 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             rsi_val = _compute_rsi(_rsi_closes, period=14)
             c["rsi"] = rsi_val
             c["rsi_signal"] = _rsi_signal(rsi_val)
+
+        # ── Bollinger Bands (20-period SMA ± 2 std, seeded from prev days) ──
+        _bb_closes = list(_seed_closes)
+        for i, c in enumerate(candles):
+            _bb_closes.append(c["close"])
+            bb = _compute_bb(_bb_closes, period=20, num_std=2.0)
+            prev_bb = None
+            if i > 0:
+                prev_bb = candles[i - 1].get("_bb_data")
+            c["_bb_data"] = bb  # stash for next candle's prev_bb
+            prev_cl = candles[i - 1]["close"] if i > 0 else 0
+            c["bb_signal"] = _bb_signal(bb, c["close"], c["high"], c["low"],
+                                        prev_bb=prev_bb, prev_close=prev_cl)
+        # Clean up internal _bb_data
+        for c in candles:
+            c.pop("_bb_data", None)
 
         # RSI divergence + momentum (needs all RSI values computed first)
         for i, c in enumerate(candles):
@@ -2740,7 +2843,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
         state = {"current": None, "closed_candles": [], "total_vol": 0,
                  "vol_at_candle_start": 0, "vwap_cum_tp_vol": 0, "vwap_cum_vol": 0,
                  "ema1_val": 0.0, "ema2_val": 0.0, "ema_count": 0,
-                 "rsi_closes": []}
+                 "rsi_closes": [], "bb_closes": [], "last_bb": None}
 
         # Seed EMA from previous days' candles for warm start
         try:
@@ -2762,6 +2865,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     state["ema2_val"] = _sc * _sm2 + state["ema2_val"] * (1 - _sm2)
                 state["ema_count"] = len(_seed_closes)
                 state["rsi_closes"] = list(_seed_closes)
+                state["bb_closes"] = list(_seed_closes)
         except Exception:
             pass  # fallback: start EMA from first candle
 
@@ -2938,6 +3042,18 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                 state["last_rsi_div"] = enriched["rsi_divergence"]
             else:
                 enriched["rsi_divergence"] = state.get("last_rsi_div", "")
+            # ── Bollinger Bands computation ──
+            if commit:
+                state["bb_closes"].append(enriched["close"])
+            _bb_cl = state["bb_closes"] + ([enriched["close"]] if not commit else [])
+            _bb = _compute_bb(_bb_cl, period=20, num_std=2.0)
+            _prev_bb = state.get("last_bb")
+            enriched["bb_signal"] = _bb_signal(
+                _bb, enriched["close"], enriched.get("high", 0),
+                enriched.get("low", 0), prev_bb=_prev_bb,
+                prev_close=(state["closed_candles"][-1].get("close", 0) if state["closed_candles"] else 0))
+            if commit:
+                state["last_bb"] = _bb
             # Level proximity + S/R flip (skip for forming candles — expensive and only meaningful on close)
             if not commit:
                 _last_committed = state["closed_candles"][-1] if state["closed_candles"] else {}
@@ -3257,7 +3373,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                                              "buy_pressure": 50, "sell_pressure": 50, "flow": "—",
                                              "level_tag": "", "level_signal": "", "oi_signal": "—",
                                              "strong_score": 0, "strong_signal": "", "trade_action": "",
-                                             "ema_signal": "", "rsi": -1, "rsi_signal": "", "rsi_divergence": "", "rsi_trade_signal": ""}
+                                             "ema_signal": "", "rsi": -1, "rsi_signal": "", "rsi_divergence": "", "rsi_trade_signal": "", "bb_signal": ""}
                     elif cur_candle:
                         # Reuse last enriched candle but update OHLCV from current forming candle
                         enriched_live = state.get("last_enriched_live")

@@ -325,7 +325,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  final cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Zone', 'Signal', 'L.Signal', 'RSI', 'Fib', 'E${vm.ema1}/E${vm.ema2}', 'VWAP', 'EMA', 'Reason'];
+  final cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Zone', 'Signal', 'L.Signal', 'BB', 'RSI', 'Fib', 'E${vm.ema1}/E${vm.ema2}', 'VWAP', 'EMA', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -339,7 +339,7 @@ class _StrategyViewState extends State<StrategyView> {
               scrollDirection: Axis.horizontal,
               controller: _hScrollCtrl,
               child: SizedBox(
-                width: 1805,
+                width: 1905,
               child: Column(
                 children: [
                   _tableRow(cells: cols, header: true),
@@ -564,12 +564,13 @@ class _StrategyViewState extends State<StrategyView> {
               _cell(cells[5], 120,  header: header),   // Zone
               _cell(cells[6], 80,   header: header),   // Signal
               _cell(cells[7], 170,  header: header),   // L.Signal
-              _cell(cells[8], 100,  header: header),   // RSI
-              _cell(cells[9], 120,  header: header),   // Fib
-              _cell(cells[10], 110, header: header),   // EMA Val
-              _cell(cells[11], 100, header: header),   // VWAP
-              _cell(cells[12], 100, header: header),   // EMA
-              SizedBox(width: 200, child: Text(cells[13],
+              _cell(cells[8], 100,  header: header),   // BB
+              _cell(cells[9], 100,  header: header),   // RSI
+              _cell(cells[10], 120,  header: header),  // Fib
+              _cell(cells[11], 110, header: header),   // EMA Val
+              _cell(cells[12], 100, header: header),   // VWAP
+              _cell(cells[13], 100, header: header),   // EMA
+              SizedBox(width: 200, child: Text(cells[14],
                   style: TextStyle(
                       color: header ? Colors.white70 : Colors.white54,
                       fontSize: header ? 11 : 12,
@@ -613,6 +614,7 @@ class _StrategyViewState extends State<StrategyView> {
             _bdZoneCell(c.zone,                  120, c.scoreBd),
             _bdSignalCell(c.signal, sigColor,     80, c.scoreBd),
             _bdCell(c.levelSignal,               170, c.scoreBd, 'lvl_sig', color: lsColor, bold: c.levelSignal.isNotEmpty),
+            _bbCell(c.bbSignal, 100),
             _rsiCell(c.rsi, c.rsiTradeSignal,         100, c.scoreBd),
             _fibCell(c.fibSignal, 120),
             _emaValCell(c.ema1Val, c.ema2Val, 110),
@@ -789,6 +791,32 @@ class _StrategyViewState extends State<StrategyView> {
           TextSpan(text: ' ($v)', style: TextStyle(color: ptColor, fontSize: 9, fontWeight: FontWeight.bold)),
         ]),
       ),
+    );
+  }
+
+  // Bollinger Band signal cell
+  Widget _bbCell(String signal, double w) {
+    if (signal.isEmpty) return SizedBox(width: w, child: const Text('—', style: TextStyle(color: Colors.white38, fontSize: 11)));
+    final Color color;
+    if (signal.contains('Squeeze')) {
+      color = Colors.amber;
+    } else if (signal.contains('Touch Upper') || signal.contains('Ride Lower') || signal.contains('Expand Down')) {
+      color = const Color(0xFFFF5252);
+    } else if (signal.contains('Touch Lower') || signal.contains('Ride Upper') || signal.contains('Expand Up')) {
+      color = const Color(0xFF00C897);
+    } else if (signal.contains('Above')) {
+      color = const Color(0xFF81C784);
+    } else if (signal.contains('Below')) {
+      color = const Color(0xFFEF9A9A);
+    } else {
+      color = Colors.white54;
+    }
+    final label = signal.replaceAll('🟢 ', '').replaceAll('🔴 ', '').replaceAll('🟡 ', '');
+    return SizedBox(
+      width: w,
+      child: Text(label,
+        style: TextStyle(color: color, fontSize: 11, fontWeight: signal.contains('Squeeze') || signal.contains('Touch') || signal.contains('Ride') ? FontWeight.bold : FontWeight.normal),
+        overflow: TextOverflow.ellipsis),
     );
   }
 

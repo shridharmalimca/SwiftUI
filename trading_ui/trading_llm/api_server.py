@@ -1511,6 +1511,76 @@ def _rsi_signal(rsi: float) -> str:
     return "Neutral"
 
 
+def _rsi_trade_signal(candle: dict) -> None:
+    """Combine Fib + VWAP + EMA + RSI into a unified trade signal in rsi_trade_signal field.
+    
+    Logic:
+    - Count bullish/bearish votes from each indicator
+    - RSI extreme (OB/OS) counts as 2 votes
+    - Need ≥3 votes for signal, ≥4 for strong signal
+    """
+    fib = candle.get("fib_signal", "")
+    vwap = candle.get("vwap_signal", "")
+    ema = candle.get("ema_signal", "")
+    rsi_sig = candle.get("rsi_signal", "")
+    rsi_val = candle.get("rsi", -1)
+
+    if rsi_val < 0:
+        candle["rsi_trade_signal"] = ""
+        return
+
+    bull_votes = 0
+    bear_votes = 0
+
+    # Fib signal vote
+    if "Buy" in fib and "Sell" not in fib:
+        bull_votes += 1
+    elif "Sell" in fib and "Buy" not in fib:
+        bear_votes += 1
+
+    # VWAP vote
+    if "Above" in vwap or "BO VWAP" in vwap or "Buy Rej" in vwap:
+        bull_votes += 1
+    elif "Below" in vwap or "BD VWAP" in vwap or "Sell Rej" in vwap:
+        bear_votes += 1
+
+    # EMA vote
+    if "Above" in ema:
+        bull_votes += 1
+    elif "Below" in ema or ema == "In Band":
+        bear_votes += 1
+
+    # RSI vote (extreme = 2 votes, moderate = 1)
+    if rsi_sig in ("OS Strong", "Oversold"):
+        bull_votes += 2
+    elif rsi_sig == "Bullish":
+        bull_votes += 1
+    elif rsi_sig in ("OB Strong", "Overbought"):
+        bear_votes += 2
+    elif rsi_sig == "Bearish":
+        bear_votes += 1
+
+    total = bull_votes + bear_votes
+    if total == 0:
+        candle["rsi_trade_signal"] = ""
+        return
+
+    if bull_votes >= 4:
+        candle["rsi_trade_signal"] = "🟢 Strong Buy"
+    elif bear_votes >= 4:
+        candle["rsi_trade_signal"] = "🔴 Strong Sell"
+    elif bull_votes >= 3 and bull_votes > bear_votes:
+        candle["rsi_trade_signal"] = "🟢 Buy"
+    elif bear_votes >= 3 and bear_votes > bull_votes:
+        candle["rsi_trade_signal"] = "🔴 Sell"
+    elif bull_votes > bear_votes:
+        candle["rsi_trade_signal"] = "Lean Buy"
+    elif bear_votes > bull_votes:
+        candle["rsi_trade_signal"] = "Lean Sell"
+    else:
+        candle["rsi_trade_signal"] = ""
+
+
 def _fib_vwap_override(candle: dict) -> None:
     """Override fib_signal when L.Signal + VWAP confirm a direction.
 
@@ -2075,6 +2145,7 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             c["strong_signal"] = label
             c["score_bd"] = bd
             _fib_vwap_override(c)  # L.Signal + VWAP → override fib_signal (after level_signal is set)
+            _rsi_trade_signal(c)  # Combined Fib+VWAP+EMA+RSI signal
 
         return {"symbol": sym, "interval": interval, "date": date_str, "candles": candles, "levels": lv.as_dict()}
     except Exception as e:
@@ -2917,6 +2988,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             all_candles_so_far = state["closed_candles"] + [enriched]
             enriched["fib_signal"] = camarilla.fib_signal(lv, all_candles_so_far, len(all_candles_so_far) - 1)
             _fib_vwap_override(enriched)  # L.Signal + VWAP → override fib_signal
+            _rsi_trade_signal(enriched)  # Combined Fib+VWAP+EMA+RSI signal
             return enriched
 
         # ── Send historical candles using _ws_enrich_full ──

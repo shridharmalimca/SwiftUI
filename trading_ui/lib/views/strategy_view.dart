@@ -339,7 +339,7 @@ class _StrategyViewState extends State<StrategyView> {
               scrollDirection: Axis.horizontal,
               controller: _hScrollCtrl,
               child: SizedBox(
-                width: 1785,
+                width: 1805,
               child: Column(
                 children: [
                   _tableRow(cells: cols, header: true),
@@ -561,7 +561,7 @@ class _StrategyViewState extends State<StrategyView> {
               _cell(cells[2], 120,  header: header),   // Vol
               _cell(cells[3], 150,  header: header),   // Level
               _cell(cells[4], 150,  header: header),   // OI Activity
-              _cell(cells[5], 80,   header: header),   // RSI
+              _cell(cells[5], 100,  header: header),   // RSI
               _cell(cells[6], 120,  header: header),   // Zone
               _cell(cells[7], 80,   header: header),   // Signal
               _cell(cells[8], 170,  header: header),   // L.Signal
@@ -610,7 +610,7 @@ class _StrategyViewState extends State<StrategyView> {
             _bdCell(c.volSignal != '—' ? c.volSignal : c.volume > 0 ? _fmtVol(c.volume) : '—', 120, c.scoreBd, 'volume', color: volColor),
             _bdCell2(c.levelTag,                 150, c.scoreBd, 'lvl_brk', 'flip', color: c.levelTag.contains('Fresh') ? const Color(0xFF00C897) : c.levelTag.contains('Flip') ? Colors.amber : c.levelTag.contains('Weak') ? const Color(0xFFFF5252) : Colors.white54, bold: c.levelTag.isNotEmpty),
             _bdCell(c.oiSignal,                  150, c.scoreBd, 'oi', color: oiColor, bold: !c.oiSignal.contains('—')),
-            _rsiCell(c.rsi, c.rsiSignal,              80, c.scoreBd),
+            _rsiCell(c.rsi, c.rsiTradeSignal,         100, c.scoreBd),
             _bdZoneCell(c.zone,                  120, c.scoreBd),
             _bdSignalCell(c.signal, sigColor,     80, c.scoreBd),
             _bdCell(c.levelSignal,               170, c.scoreBd, 'lvl_sig', color: lsColor, bold: c.levelSignal.isNotEmpty),
@@ -792,28 +792,36 @@ class _StrategyViewState extends State<StrategyView> {
     );
   }
 
-  // RSI cell — shows RSI value colored by signal + breakdown score
-  Widget _rsiCell(double rsi, String signal, double w, Map<String, int> bd) {
+  // RSI cell — shows combined Fib+VWAP+EMA+RSI trade signal with RSI value
+  Widget _rsiCell(double rsi, String tradeSignal, double w, Map<String, int> bd) {
     if (rsi < 0) return SizedBox(width: w, child: const Text('—', style: TextStyle(color: Colors.white38, fontSize: 11)));
-    final Color rsiColor;
-    if (signal.contains('OB') || signal == 'Overbought') {
-      rsiColor = const Color(0xFFFF5252);
-    } else if (signal.contains('OS') || signal == 'Oversold') {
-      rsiColor = const Color(0xFF00C897);
-    } else if (signal == 'Bullish') {
-      rsiColor = const Color(0xFF81C784);
-    } else if (signal == 'Bearish') {
-      rsiColor = const Color(0xFFEF9A9A);
+    final hasSignal = tradeSignal.isNotEmpty;
+    final Color sigColor;
+    if (tradeSignal.contains('Strong Buy')) {
+      sigColor = const Color(0xFF00C897);
+    } else if (tradeSignal.contains('Strong Sell')) {
+      sigColor = const Color(0xFFFF5252);
+    } else if (tradeSignal.contains('Buy')) {
+      sigColor = const Color(0xFF81C784);
+    } else if (tradeSignal.contains('Sell')) {
+      sigColor = const Color(0xFFEF9A9A);
     } else {
-      rsiColor = Colors.white54;
+      sigColor = Colors.white54;
     }
-    final v = bd['trend'] ?? 0;
+    // RSI value color based on level
+    final Color rsiColor = rsi >= 70 ? const Color(0xFFFF5252)
+        : rsi <= 30 ? const Color(0xFF00C897)
+        : Colors.white38;
+    final label = tradeSignal.replaceAll('🟢 ', '').replaceAll('🔴 ', '');
     return SizedBox(
       width: w,
-      child: RichText(text: TextSpan(children: [
-        TextSpan(text: '${rsi.toStringAsFixed(0)} ', style: TextStyle(color: rsiColor, fontSize: 12, fontWeight: FontWeight.bold)),
-        if (v != 0) TextSpan(text: '($v)', style: TextStyle(color: v > 0 ? const Color(0xFFFF5252) : const Color(0xFF00C897), fontSize: 9, fontWeight: FontWeight.bold)),
-      ])),
+      child: RichText(
+        overflow: TextOverflow.ellipsis,
+        text: TextSpan(children: [
+          if (hasSignal) TextSpan(text: '$label ', style: TextStyle(color: sigColor, fontSize: 11, fontWeight: FontWeight.bold)),
+          TextSpan(text: '${rsi.toStringAsFixed(0)}', style: TextStyle(color: rsiColor, fontSize: hasSignal ? 9 : 12, fontWeight: hasSignal ? FontWeight.normal : FontWeight.bold)),
+        ]),
+      ),
     );
   }
 

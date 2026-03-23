@@ -1511,12 +1511,88 @@ def _rsi_signal(rsi: float) -> str:
     return "Neutral"
 
 
+def _rsi_divergence(candles: list, idx: int, lookback: int = 5) -> str:
+    """Detect RSI divergence and momentum at candle index `idx`.
+    
+    Divergence (lookback over last N candles):
+    - Bearish: price makes higher high but RSI makes lower high → reversal down (TP signal)
+    - Bullish: price makes lower low but RSI makes higher low → reversal up (TP signal)
+    
+    Momentum (last 3 RSI values):
+    - Rising: RSI increasing for 2+ candles → momentum building
+    - Falling: RSI decreasing for 2+ candles → momentum fading
+    
+    Returns string like "Bear Div ↓", "Bull Div ↑", "Rising ↑", "Falling ↓", or ""
+    """
+    if idx < 2:
+        return ""
+    
+    # Current candle
+    cur = candles[idx]
+    cur_rsi = cur.get("rsi", -1)
+    if cur_rsi < 0:
+        return ""
+    
+    # ── Momentum (last 3 RSI values) ──
+    start = max(0, idx - 2)
+    rsi_vals = [candles[j].get("rsi", -1) for j in range(start, idx + 1)]
+    rsi_vals = [r for r in rsi_vals if r >= 0]
+    momentum = ""
+    if len(rsi_vals) >= 3:
+        if rsi_vals[-1] > rsi_vals[-2] > rsi_vals[-3]:
+            momentum = "↑"
+        elif rsi_vals[-1] < rsi_vals[-2] < rsi_vals[-3]:
+            momentum = "↓"
+    
+    # ── Divergence (scan lookback window for swing highs/lows) ──
+    lb_start = max(0, idx - lookback)
+    if idx - lb_start < 3:
+        # Not enough candles for divergence
+        if momentum:
+            return "Rising %s" % momentum if momentum == "↑" else "Falling %s" % momentum
+        return ""
+    
+    window = candles[lb_start:idx + 1]
+    prices_high = [c.get("high", c.get("close", 0)) for c in window]
+    prices_low  = [c.get("low", c.get("close", 0)) for c in window]
+    rsis = [c.get("rsi", -1) for c in window]
+    
+    # Find previous swing high (highest price in window except last)
+    if len(prices_high) >= 2:
+        prev_hi_idx = max(range(len(prices_high) - 1), key=lambda j: prices_high[j])
+        prev_hi_price = prices_high[prev_hi_idx]
+        prev_hi_rsi = rsis[prev_hi_idx]
+        cur_hi_price = prices_high[-1]
+        cur_hi_rsi = rsis[-1]
+        # Bearish divergence: price higher high, RSI lower high
+        if (cur_hi_price > prev_hi_price and cur_hi_rsi >= 0 and prev_hi_rsi >= 0
+                and cur_hi_rsi < prev_hi_rsi - 2 and cur_hi_rsi >= 50):
+            return "Bear Div ↓"
+    
+    # Find previous swing low (lowest price in window except last)
+    if len(prices_low) >= 2:
+        prev_lo_idx = min(range(len(prices_low) - 1), key=lambda j: prices_low[j])
+        prev_lo_price = prices_low[prev_lo_idx]
+        prev_lo_rsi = rsis[prev_lo_idx]
+        cur_lo_price = prices_low[-1]
+        cur_lo_rsi = rsis[-1]
+        # Bullish divergence: price lower low, RSI higher low
+        if (cur_lo_price < prev_lo_price and cur_lo_rsi >= 0 and prev_lo_rsi >= 0
+                and cur_lo_rsi > prev_lo_rsi + 2 and cur_lo_rsi <= 50):
+            return "Bull Div ↑"
+    
+    if momentum:
+        return "Rising %s" % momentum if momentum == "↑" else "Falling %s" % momentum
+    return ""
+
+
 def _rsi_trade_signal(candle: dict) -> None:
     """Combine Fib + VWAP + EMA + RSI into a unified trade signal in rsi_trade_signal field.
     
     Logic:
     - Count bullish/bearish votes from each indicator
     - RSI extreme (OB/OS) counts as 2 votes
+    - Divergence = strong reversal warning (overrides to TP/reversal signal)
     - Need ≥3 votes for signal, ≥4 for strong signal
     """
     fib = candle.get("fib_signal", "")
@@ -1524,9 +1600,18 @@ def _rsi_trade_signal(candle: dict) -> None:
     ema = candle.get("ema_signal", "")
     rsi_sig = candle.get("rsi_signal", "")
     rsi_val = candle.get("rsi", -1)
+    rsi_div = candle.get("rsi_divergence", "")
 
     if rsi_val < 0:
         candle["rsi_trade_signal"] = ""
+        return
+
+    # Divergence takes priority — it's a reversal/TP warning
+    if "Bear Div" in rsi_div:
+        candle["rsi_trade_signal"] = "⚠️ Bear Div"
+        return
+    if "Bull Div" in rsi_div:
+        candle["rsi_trade_signal"] = "⚠️ Bull Div"
         return
 
     bull_votes = 0
@@ -1560,25 +1645,32 @@ def _rsi_trade_signal(candle: dict) -> None:
     elif rsi_sig == "Bearish":
         bear_votes += 1
 
+    # Momentum arrow suffix
+    arrow = ""
+    if "Rising" in rsi_div:
+        arrow = " ↑"
+    elif "Falling" in rsi_div:
+        arrow = " ↓"
+
     total = bull_votes + bear_votes
     if total == 0:
-        candle["rsi_trade_signal"] = ""
+        candle["rsi_trade_signal"] = ("Rising ↑" if "Rising" in rsi_div else "Falling ↓") if arrow else ""
         return
 
     if bull_votes >= 4:
-        candle["rsi_trade_signal"] = "🟢 Strong Buy"
+        candle["rsi_trade_signal"] = "🟢 Strong Buy" + arrow
     elif bear_votes >= 4:
-        candle["rsi_trade_signal"] = "🔴 Strong Sell"
+        candle["rsi_trade_signal"] = "🔴 Strong Sell" + arrow
     elif bull_votes >= 3 and bull_votes > bear_votes:
-        candle["rsi_trade_signal"] = "🟢 Buy"
+        candle["rsi_trade_signal"] = "🟢 Buy" + arrow
     elif bear_votes >= 3 and bear_votes > bull_votes:
-        candle["rsi_trade_signal"] = "🔴 Sell"
+        candle["rsi_trade_signal"] = "🔴 Sell" + arrow
     elif bull_votes > bear_votes:
-        candle["rsi_trade_signal"] = "Lean Buy"
+        candle["rsi_trade_signal"] = "Lean Buy" + arrow
     elif bear_votes > bull_votes:
-        candle["rsi_trade_signal"] = "Lean Sell"
+        candle["rsi_trade_signal"] = "Lean Sell" + arrow
     else:
-        candle["rsi_trade_signal"] = ""
+        candle["rsi_trade_signal"] = ("Rising ↑" if "Rising" in rsi_div else "Falling ↓") if arrow else ""
 
 
 def _fib_vwap_override(candle: dict) -> None:
@@ -1904,6 +1996,10 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             rsi_val = _compute_rsi(_rsi_closes, period=14)
             c["rsi"] = rsi_val
             c["rsi_signal"] = _rsi_signal(rsi_val)
+
+        # RSI divergence + momentum (needs all RSI values computed first)
+        for i, c in enumerate(candles):
+            c["rsi_divergence"] = _rsi_divergence(candles, i, lookback=5)
 
         # Fibonacci golden-level signals (fixed for the day, needs full candle list)
         for i, c in enumerate(candles):
@@ -2826,6 +2922,9 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             _rsi_val = _compute_rsi(_rsi_cl, period=14)
             enriched["rsi"] = _rsi_val
             enriched["rsi_signal"] = _rsi_signal(_rsi_val)
+            # RSI divergence + momentum (use closed candles + current)
+            _div_candles = state["closed_candles"] + [enriched]
+            enriched["rsi_divergence"] = _rsi_divergence(_div_candles, len(_div_candles) - 1, lookback=5)
             # Level proximity + S/R flip
             cl_ws = enriched.get("close", 0)
             ws_lvls = sorted(
@@ -3118,7 +3217,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                                              "buy_pressure": 50, "sell_pressure": 50, "flow": "—",
                                              "level_tag": "", "level_signal": "", "oi_signal": "—",
                                              "strong_score": 0, "strong_signal": "", "trade_action": "",
-                                             "ema_signal": "", "rsi": -1, "rsi_signal": ""}
+                                             "ema_signal": "", "rsi": -1, "rsi_signal": "", "rsi_divergence": "", "rsi_trade_signal": ""}
                     ltp_event = {
                         "type": "ltp", "ltp": price, "zone": zone,
                         "time": ts.strftime("%H:%M:%S"),

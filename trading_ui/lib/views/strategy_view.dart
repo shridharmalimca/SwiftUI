@@ -796,8 +796,11 @@ class _StrategyViewState extends State<StrategyView> {
   Widget _rsiCell(double rsi, String tradeSignal, double w, Map<String, int> bd) {
     if (rsi < 0) return SizedBox(width: w, child: const Text('—', style: TextStyle(color: Colors.white38, fontSize: 11)));
     final hasSignal = tradeSignal.isNotEmpty;
+    final isDivergence = tradeSignal.contains('Div');
     final Color sigColor;
-    if (tradeSignal.contains('Strong Buy')) {
+    if (isDivergence) {
+      sigColor = tradeSignal.contains('Bear') ? Colors.amber : const Color(0xFF64B5F6);
+    } else if (tradeSignal.contains('Strong Buy')) {
       sigColor = const Color(0xFF00C897);
     } else if (tradeSignal.contains('Strong Sell')) {
       sigColor = const Color(0xFFFF5252);
@@ -805,20 +808,31 @@ class _StrategyViewState extends State<StrategyView> {
       sigColor = const Color(0xFF81C784);
     } else if (tradeSignal.contains('Sell')) {
       sigColor = const Color(0xFFEF9A9A);
+    } else if (tradeSignal.contains('Rising')) {
+      sigColor = const Color(0xFF81C784);
+    } else if (tradeSignal.contains('Falling')) {
+      sigColor = const Color(0xFFEF9A9A);
     } else {
       sigColor = Colors.white54;
     }
-    // RSI value color based on level
     final Color rsiColor = rsi >= 70 ? const Color(0xFFFF5252)
         : rsi <= 30 ? const Color(0xFF00C897)
         : Colors.white38;
-    final label = tradeSignal.replaceAll('🟢 ', '').replaceAll('🔴 ', '');
+    final label = tradeSignal.replaceAll('🟢 ', '').replaceAll('🔴 ', '').replaceAll('⚠️ ', '');
     return SizedBox(
       width: w,
       child: RichText(
         overflow: TextOverflow.ellipsis,
         text: TextSpan(children: [
-          if (hasSignal) TextSpan(text: '$label ', style: TextStyle(color: sigColor, fontSize: 11, fontWeight: FontWeight.bold)),
+          if (hasSignal) TextSpan(
+            text: '$label ',
+            style: TextStyle(
+              color: sigColor,
+              fontSize: isDivergence ? 10 : 11,
+              fontWeight: FontWeight.bold,
+              backgroundColor: isDivergence ? sigColor.withValues(alpha: 0.15) : null,
+            ),
+          ),
           TextSpan(text: '${rsi.toStringAsFixed(0)}', style: TextStyle(color: rsiColor, fontSize: hasSignal ? 9 : 12, fontWeight: hasSignal ? FontWeight.normal : FontWeight.bold)),
         ]),
       ),

@@ -1308,10 +1308,15 @@ def _strong_signal(c: dict, prev: dict = None, lv = None) -> tuple:
     buy_pts += b3; sell_pts += s3
     bd["flow"] = s3 - b3
 
-    # 4. Trend (max 10)
+    # 4. Trend + RSI (max 10 each, combined max 15)
     b4, s4 = 0, 0
-    if trend == "UP": b4 += 10
-    elif trend == "DOWN": s4 += 10
+    if trend == "UP": b4 += 5
+    elif trend == "DOWN": s4 += 5
+    rsi_sig = c.get("rsi_signal", "")
+    if "Overbought" in rsi_sig or rsi_sig == "OB Strong": s4 += 10
+    elif "Oversold" in rsi_sig or rsi_sig == "OS Strong": b4 += 10
+    elif rsi_sig == "Bullish": b4 += 5
+    elif rsi_sig == "Bearish": s4 += 5
     buy_pts += b4; sell_pts += s4
     bd["trend"] = s4 - b4
 
@@ -1464,6 +1469,46 @@ def _ema_signal(close: float, ema1: float, ema2: float,
     return "Below Band"
 
 
+
+
+def _compute_rsi(closes: list, period: int = 14) -> float:
+    """Compute RSI for a list of closes. Returns 0-100 or -1 if not enough data."""
+    if len(closes) < period + 1:
+        return -1
+    gains = []
+    losses = []
+    for i in range(1, len(closes)):
+        delta = closes[i] - closes[i - 1]
+        gains.append(max(delta, 0))
+        losses.append(max(-delta, 0))
+    # Use last `period` deltas
+    g = gains[-period:]
+    l = losses[-period:]
+    avg_gain = sum(g) / period
+    avg_loss = sum(l) / period
+    if avg_loss == 0:
+        return 100.0
+    rs = avg_gain / avg_loss
+    return round(100 - (100 / (1 + rs)), 1)
+
+
+def _rsi_signal(rsi: float) -> str:
+    """Classify RSI value into a signal string."""
+    if rsi < 0:
+        return ""
+    if rsi >= 75:
+        return "OB Strong"
+    if rsi >= 70:
+        return "Overbought"
+    if rsi <= 25:
+        return "OS Strong"
+    if rsi <= 30:
+        return "Oversold"
+    if rsi >= 60:
+        return "Bullish"
+    if rsi <= 40:
+        return "Bearish"
+    return "Neutral"
 
 
 def _fib_vwap_override(candle: dict) -> None:
@@ -1781,6 +1826,14 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
                 c["ema1"] = round(_e1_val, 2)
                 c["ema2"] = round(_e2_val, 2)
                 c["ema_signal"] = _ema_signal(cl, _e1_val, _e2_val, ema1, ema2, c["high"], c["low"])
+
+        # ── RSI computation (uses seed closes + today closes) ──
+        _rsi_closes = list(_seed_closes)  # start with previous day closes
+        for i, c in enumerate(candles):
+            _rsi_closes.append(c["close"])
+            rsi_val = _compute_rsi(_rsi_closes, period=14)
+            c["rsi"] = rsi_val
+            c["rsi_signal"] = _rsi_signal(rsi_val)
 
         # Fibonacci golden-level signals (fixed for the day, needs full candle list)
         for i, c in enumerate(candles):
@@ -2510,7 +2563,8 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
         # Candle builder state + volume context
         state = {"current": None, "closed_candles": [], "total_vol": 0,
                  "vol_at_candle_start": 0, "vwap_cum_tp_vol": 0, "vwap_cum_vol": 0,
-                 "ema1_val": 0.0, "ema2_val": 0.0, "ema_count": 0}
+                 "ema1_val": 0.0, "ema2_val": 0.0, "ema_count": 0,
+                 "rsi_closes": []}
 
         # Seed EMA from previous days' candles for warm start
         try:
@@ -2531,6 +2585,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                     state["ema1_val"] = _sc * _sm1 + state["ema1_val"] * (1 - _sm1)
                     state["ema2_val"] = _sc * _sm2 + state["ema2_val"] * (1 - _sm2)
                 state["ema_count"] = len(_seed_closes)
+                state["rsi_closes"] = list(_seed_closes)
         except Exception:
             pass  # fallback: start EMA from first candle
 
@@ -2693,6 +2748,13 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             _e_hi = enriched.get("high", 0)
             _e_lo = enriched.get("low", 0)
             enriched["ema_signal"] = _ema_signal(_e_close, _e1, _e2, ema1, ema2, _e_hi, _e_lo)
+            # RSI computation
+            if commit:
+                state["rsi_closes"].append(_e_close)
+            _rsi_cl = state["rsi_closes"] + ([_e_close] if not commit else [])
+            _rsi_val = _compute_rsi(_rsi_cl, period=14)
+            enriched["rsi"] = _rsi_val
+            enriched["rsi_signal"] = _rsi_signal(_rsi_val)
             # Level proximity + S/R flip
             cl_ws = enriched.get("close", 0)
             ws_lvls = sorted(
@@ -2984,7 +3046,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                                              "buy_pressure": 50, "sell_pressure": 50, "flow": "—",
                                              "level_tag": "", "level_signal": "", "oi_signal": "—",
                                              "strong_score": 0, "strong_signal": "", "trade_action": "",
-                                             "ema_signal": ""}
+                                             "ema_signal": "", "rsi": -1, "rsi_signal": ""}
                     ltp_event = {
                         "type": "ltp", "ltp": price, "zone": zone,
                         "time": ts.strftime("%H:%M:%S"),

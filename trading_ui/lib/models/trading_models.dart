@@ -10,6 +10,8 @@ class CandleModel {
   final String strategy;
   final String reason;
   final String trend;
+  final double rsi;
+  final String rsiSignal;
   final String volSignal;
   final int buyPressure;
   final int sellPressure;
@@ -39,6 +41,8 @@ class CandleModel {
     this.strategy = '',
     this.reason = '',
     this.trend = '—',
+    this.rsi = -1,
+    this.rsiSignal = '',
     this.volSignal = '—',
     this.buyPressure = 50,
     this.sellPressure = 50,
@@ -68,6 +72,8 @@ class CandleModel {
         strategy:     j['strategy'] ?? '',
         reason:       j['reason'] ?? '',
         trend:        j['trend'] ?? '—',
+        rsi:          (j['rsi'] ?? -1).toDouble(),
+        rsiSignal:    j['rsi_signal'] ?? '',
         volSignal:    j['vol_signal'] ?? '—',
         buyPressure:  (j['buy_pressure'] ?? 50).toInt(),
         sellPressure: (j['sell_pressure'] ?? 50).toInt(),

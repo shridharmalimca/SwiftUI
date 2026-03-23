@@ -325,7 +325,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  final cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Trend', 'Zone', 'Signal', 'L.Signal', 'Fib', 'E${vm.ema1}/E${vm.ema2}', 'VWAP', 'EMA', 'Reason'];
+  final cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'RSI', 'Zone', 'Signal', 'L.Signal', 'Fib', 'E${vm.ema1}/E${vm.ema2}', 'VWAP', 'EMA', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -339,7 +339,7 @@ class _StrategyViewState extends State<StrategyView> {
               scrollDirection: Axis.horizontal,
               controller: _hScrollCtrl,
               child: SizedBox(
-                width: 1770,
+                width: 1785,
               child: Column(
                 children: [
                   _tableRow(cells: cols, header: true),
@@ -561,7 +561,7 @@ class _StrategyViewState extends State<StrategyView> {
               _cell(cells[2], 120,  header: header),   // Vol
               _cell(cells[3], 150,  header: header),   // Level
               _cell(cells[4], 150,  header: header),   // OI Activity
-              _cell(cells[5], 65,   header: header),   // Trend
+              _cell(cells[5], 80,   header: header),   // RSI
               _cell(cells[6], 120,  header: header),   // Zone
               _cell(cells[7], 80,   header: header),   // Signal
               _cell(cells[8], 170,  header: header),   // L.Signal
@@ -580,12 +580,6 @@ class _StrategyViewState extends State<StrategyView> {
 
   Widget _candleRow(CandleModel c, {bool highlight = false, bool isLive = false}) {
     final sigColor = _signalColor(c.signal);
-    final trendIcon = c.trend == 'UP' ? '▲' : c.trend == 'DOWN' ? '▼' : '—';
-    final trendColor = c.trend == 'UP'
-        ? const Color(0xFF00C897)
-        : c.trend == 'DOWN'
-            ? const Color(0xFFFF5252)
-            : Colors.white38;
     final volColor = c.volSignal.contains('BUY')
         ? const Color(0xFF00C897)
         : c.volSignal.contains('SELL')
@@ -616,7 +610,7 @@ class _StrategyViewState extends State<StrategyView> {
             _bdCell(c.volSignal != '—' ? c.volSignal : c.volume > 0 ? _fmtVol(c.volume) : '—', 120, c.scoreBd, 'volume', color: volColor),
             _bdCell2(c.levelTag,                 150, c.scoreBd, 'lvl_brk', 'flip', color: c.levelTag.contains('Fresh') ? const Color(0xFF00C897) : c.levelTag.contains('Flip') ? Colors.amber : c.levelTag.contains('Weak') ? const Color(0xFFFF5252) : Colors.white54, bold: c.levelTag.isNotEmpty),
             _bdCell(c.oiSignal,                  150, c.scoreBd, 'oi', color: oiColor, bold: !c.oiSignal.contains('—')),
-            _bdTrendCell(trendIcon, trendColor,   65, c.scoreBd),
+            _rsiCell(c.rsi, c.rsiSignal,              80, c.scoreBd),
             _bdZoneCell(c.zone,                  120, c.scoreBd),
             _bdSignalCell(c.signal, sigColor,     80, c.scoreBd),
             _bdCell(c.levelSignal,               170, c.scoreBd, 'lvl_sig', color: lsColor, bold: c.levelSignal.isNotEmpty),
@@ -798,16 +792,27 @@ class _StrategyViewState extends State<StrategyView> {
     );
   }
 
-  // Trend cell with breakdown
-  Widget _bdTrendCell(String icon, Color trendColor, double w, Map<String, int> bd) {
+  // RSI cell — shows RSI value colored by signal + breakdown score
+  Widget _rsiCell(double rsi, String signal, double w, Map<String, int> bd) {
+    if (rsi < 0) return SizedBox(width: w, child: const Text('—', style: TextStyle(color: Colors.white38, fontSize: 11)));
+    final Color rsiColor;
+    if (signal.contains('OB') || signal == 'Overbought') {
+      rsiColor = const Color(0xFFFF5252);
+    } else if (signal.contains('OS') || signal == 'Oversold') {
+      rsiColor = const Color(0xFF00C897);
+    } else if (signal == 'Bullish') {
+      rsiColor = const Color(0xFF81C784);
+    } else if (signal == 'Bearish') {
+      rsiColor = const Color(0xFFEF9A9A);
+    } else {
+      rsiColor = Colors.white54;
+    }
     final v = bd['trend'] ?? 0;
-    if (v == 0) return SizedBox(width: w, child: Text(icon, style: TextStyle(color: trendColor, fontSize: 13)));
-    final ptColor = v > 0 ? const Color(0xFFFF5252) : const Color(0xFF00C897);
     return SizedBox(
       width: w,
       child: RichText(text: TextSpan(children: [
-        TextSpan(text: '$icon ', style: TextStyle(color: trendColor, fontSize: 13)),
-        TextSpan(text: '($v)', style: TextStyle(color: ptColor, fontSize: 9, fontWeight: FontWeight.bold)),
+        TextSpan(text: '${rsi.toStringAsFixed(0)} ', style: TextStyle(color: rsiColor, fontSize: 12, fontWeight: FontWeight.bold)),
+        if (v != 0) TextSpan(text: '($v)', style: TextStyle(color: v > 0 ? const Color(0xFFFF5252) : const Color(0xFF00C897), fontSize: 9, fontWeight: FontWeight.bold)),
       ])),
     );
   }

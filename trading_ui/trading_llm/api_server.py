@@ -2618,6 +2618,7 @@ def analyse_session(body: SessionAnalyseRequest):
 @app.websocket("/ws/live/{symbol}")
 async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", interval: int = 15, ema1: int = 5, ema2: int = 15):
     await websocket.accept()
+    await asyncio.sleep(0)  # flush 101 upgrade response before blocking Kite API calls
     _ws_clients.append(websocket)
 
     try:
@@ -2717,6 +2718,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
         except Exception as e:
             print(f"[WS] Could not find hedge strikes: {e}", flush=True)
 
+        print("[WS] Sending init message...", flush=True)
         await websocket.send_text(json.dumps({
             "type": "init",
             "symbol": sym,
@@ -2734,8 +2736,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             "hedge_ce": hedge_ce,
             "hedge_pe": hedge_pe,
         }))
-
-        # Candle builder state + volume context
+        print("[WS] Init sent, loading historical candles...", flush=True)
         state = {"current": None, "closed_candles": [], "total_vol": 0,
                  "vol_at_candle_start": 0, "vwap_cum_tp_vol": 0, "vwap_cum_vol": 0,
                  "ema1_val": 0.0, "ema2_val": 0.0, "ema_count": 0,
@@ -3118,13 +3119,19 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             return enriched
 
         # ── Send historical candles using _ws_enrich_full ──
-        for candle in _hist_candles_to_send:
-            enriched = _ws_enrich_full(candle, commit=True)
+        print(f"[WS] Enriching {len(_hist_candles_to_send)} historical candles...", flush=True)
+        for i, candle in enumerate(_hist_candles_to_send):
+            try:
+                enriched = _ws_enrich_full(candle, commit=True)
+            except Exception as _enr_err:
+                print(f"[WS] ERROR enriching candle {i} ({candle.get('time','')}): {_enr_err}", flush=True)
+                import traceback; traceback.print_exc()
+                raise
             state["closed_candles"].append(enriched)
             await websocket.send_text(json.dumps(
                 {"type": "candle_close", "candle": enriched}, default=str))
         if _hist_candles_to_send:
-            print(f"[WS] Sent {len(_hist_candles_to_send)} historical candles")
+            print(f"[WS] Sent {len(_hist_candles_to_send)} historical candles", flush=True)
 
         # Store enriched candles in cache for consistency on reload
         _cache_key = f"{symbol.upper()}_{datetime.date.today().strftime('%Y-%m-%d')}"

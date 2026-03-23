@@ -1472,20 +1472,28 @@ def _ema_signal(close: float, ema1: float, ema2: float,
 
 
 def _compute_rsi(closes: list, period: int = 14) -> float:
-    """Compute RSI for a list of closes. Returns 0-100 or -1 if not enough data."""
-    if len(closes) < period + 1:
+    """Compute RSI for a list of closes using Wilder's smoothed method. Returns 0-100 or -1."""
+    n = len(closes)
+    if n < period + 1:
         return -1
-    gains = []
-    losses = []
-    for i in range(1, len(closes)):
-        delta = closes[i] - closes[i - 1]
-        gains.append(max(delta, 0))
-        losses.append(max(-delta, 0))
-    # Use last `period` deltas
-    g = gains[-period:]
-    l = losses[-period:]
-    avg_gain = sum(g) / period
-    avg_loss = sum(l) / period
+    # Initial SMA for first `period` deltas
+    avg_gain = 0.0
+    avg_loss = 0.0
+    for i in range(1, period + 1):
+        d = closes[i] - closes[i - 1]
+        if d > 0:
+            avg_gain += d
+        else:
+            avg_loss -= d
+    avg_gain /= period
+    avg_loss /= period
+    # Wilder's smoothing for remaining deltas
+    for i in range(period + 1, n):
+        d = closes[i] - closes[i - 1]
+        g = d if d > 0 else 0.0
+        l = -d if d < 0 else 0.0
+        avg_gain = (avg_gain * (period - 1) + g) / period
+        avg_loss = (avg_loss * (period - 1) + l) / period
     if avg_loss == 0:
         return 100.0
     rs = avg_gain / avg_loss

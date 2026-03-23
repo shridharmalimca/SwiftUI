@@ -237,6 +237,7 @@ class StrategyViewModel extends ChangeNotifier {
 
   bool _liveTicksStarted = false; // true after first LTP event (live ticks flowing)
   CandleModel? _liveCurrentCandle;  // forming candle
+  Map<String, dynamic>? _pendingLiveCandle; // raw JSON, parsed on UI flush only
   CandleModel? get liveCurrentCandle => _liveCurrentCandle;
 
   // Live option strike tracking
@@ -298,16 +299,17 @@ class StrategyViewModel extends ChangeNotifier {
       _liveTicksStarted = true;
       _ltp     = (data['ltp'] as num?)?.toDouble() ?? 0;
       _ltpZone = data['zone'] ?? '';
-      final cc = data['current_candle'];
-      if (cc != null && cc is Map) {
-        _liveCurrentCandle = CandleModel.fromJson(Map<String, dynamic>.from(cc));
-      }
       // Real-time option LTPs from WS (streamed on every tick)
       final wsCeLtp = (data['ce_ltp'] as num?)?.toDouble() ?? 0;
       final wsPeLtp = (data['pe_ltp'] as num?)?.toDouble() ?? 0;
       if (wsCeLtp > 0) _liveStrikeInfo['ce_ltp'] = wsCeLtp;
       if (wsPeLtp > 0) _liveStrikeInfo['pe_ltp'] = wsPeLtp;
       _updateLiveTradePnl();
+      // Stash raw current_candle JSON, parse only on UI flush (avoid per-tick parsing)
+      final cc = data['current_candle'];
+      if (cc != null && cc is Map) {
+        _pendingLiveCandle = Map<String, dynamic>.from(cc);
+      }
       // Throttled UI update: batch tick data, flush max 2x/sec
       _ltpDirty = true;
       _ltpThrottleTimer ??= Timer(
@@ -544,6 +546,11 @@ class StrategyViewModel extends ChangeNotifier {
     _ltpThrottleTimer = null;
     if (_ltpDirty && !_paused) {
       _ltpDirty = false;
+      // Parse pending live candle only on UI flush (not every tick)
+      if (_pendingLiveCandle != null) {
+        _liveCurrentCandle = CandleModel.fromJson(_pendingLiveCandle!);
+        _pendingLiveCandle = null;
+      }
       notifyListeners();
     }
   }

@@ -333,7 +333,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  final cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Zone', 'Signal', 'PA', 'L.Signal', 'VWAP\u03c3', 'StochRSI', 'Reversal', 'Fib', 'E${vm.ema1}/E${vm.ema2}', 'VWAP', 'EMA', 'Reason'];
+  final cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Zone', 'Signal', 'PA', 'L.Signal', 'Fib', 'E${vm.ema1}/E${vm.ema2}', 'VWAP', 'EMA', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -347,7 +347,7 @@ class _StrategyViewState extends State<StrategyView> {
               scrollDirection: Axis.horizontal,
               controller: _hScrollCtrl,
               child: SizedBox(
-                width: 2085,
+                width: 1795,
               child: Column(
                 children: [
                   _tableRow(cells: cols, header: true),
@@ -573,14 +573,11 @@ class _StrategyViewState extends State<StrategyView> {
               _cell(cells[6], 80,   header: header),   // Signal
               _cell(cells[7], 90,   header: header),   // PA
               _cell(cells[8], 170,  header: header),   // L.Signal
-              _cell(cells[9], 130,  header: header),   // VWAPσ
-              _cell(cells[10], 80,   header: header),  // StochRSI
-              _cell(cells[11], 80,  header: header),   // Reversal
-              _cell(cells[12], 120,  header: header),  // Fib
-              _cell(cells[13], 110, header: header),   // EMA Val
-              _cell(cells[14], 100, header: header),   // VWAP
-              _cell(cells[15], 100, header: header),   // EMA
-              SizedBox(width: 200, child: Text(cells[16],
+              _cell(cells[9], 120,  header: header),   // Fib
+              _cell(cells[10], 110, header: header),   // EMA Val
+              _cell(cells[11], 100, header: header),   // VWAP
+              _cell(cells[12], 100, header: header),   // EMA
+              SizedBox(width: 200, child: Text(cells[13],
                   style: TextStyle(
                       color: header ? Colors.white70 : Colors.white54,
                       fontSize: header ? 11 : 12,
@@ -625,9 +622,6 @@ class _StrategyViewState extends State<StrategyView> {
             _bdSignalCell(c.signal, sigColor,     80, c.scoreBd),
             _paCell(c.paSignal, 90),
             _bdCell(c.levelSignal,               170, c.scoreBd, 'lvl_sig', color: lsColor, bold: c.levelSignal.isNotEmpty),
-            _vwapBandCell(c.vwapBandSignal, 130),
-            _stochRsiCell(c.stochRsiSignal, 80),
-            _reversalCell(c.reversalSignal, 80),
             _fibCell(c.fibSignal, 120),
             _emaValCell(c.ema1Val, c.ema2Val, 110),
             _vwapCell(c.vwapSignal, 100),
@@ -806,52 +800,6 @@ class _StrategyViewState extends State<StrategyView> {
     );
   }
 
-  // Stochastic RSI signal cell
-  Widget _stochRsiCell(String signal, double w) {
-    if (signal.isEmpty) return SizedBox(width: w, child: const Text('—', style: TextStyle(color: Colors.white24, fontSize: 11)));
-    final Color color;
-    if (signal.contains('Buy')) {
-      color = const Color(0xFF00C897);
-    } else if (signal.contains('Sell')) {
-      color = const Color(0xFFFF5252);
-    } else if (signal.contains('Oversold')) {
-      color = const Color(0xFF81C784);
-    } else if (signal.contains('Overbought')) {
-      color = const Color(0xFFEF9A9A);
-    } else {
-      color = Colors.white54;
-    }
-    final label = signal.replaceAll('🟢 ', '').replaceAll('🔴 ', '');
-    return SizedBox(
-      width: w,
-      child: Text(label,
-        style: TextStyle(color: color, fontSize: 11, fontWeight: signal.contains('Buy') || signal.contains('Sell') ? FontWeight.bold : FontWeight.normal),
-        overflow: TextOverflow.ellipsis),
-    );
-  }
-
-  // Reversal confluence signal cell — only shows Buy/Sell when high-probability reversal detected
-  Widget _reversalCell(String signal, double w) {
-    if (signal.isEmpty) return SizedBox(width: w);
-    final isBuy = signal.contains('Buy');
-    final color = isBuy ? const Color(0xFF00C897) : const Color(0xFFFF5252);
-    final label = isBuy ? 'Buy' : 'Sell';
-    return SizedBox(
-      width: w,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        decoration: BoxDecoration(
-          color: color.withOpacity(0.15),
-          borderRadius: BorderRadius.circular(4),
-          border: Border.all(color: color.withOpacity(0.5)),
-        ),
-        child: Text(label,
-          style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.bold),
-          textAlign: TextAlign.center),
-      ),
-    );
-  }
-
   // Price Action structure cell
   Widget _paCell(String signal, double w) {
     if (signal.isEmpty) return SizedBox(width: w, child: const Text('—', style: TextStyle(color: Colors.white38, fontSize: 11)));
@@ -883,26 +831,6 @@ class _StrategyViewState extends State<StrategyView> {
     return SizedBox(
       width: w,
       child: Text(label, style: TextStyle(color: color, fontSize: 11, fontWeight: bold ? FontWeight.bold : FontWeight.normal),
-        overflow: TextOverflow.ellipsis),
-    );
-  }
-
-  // VWAP σ band signal cell
-  Widget _vwapBandCell(String signal, double w) {
-    if (signal.isEmpty) return SizedBox(width: w, child: const Text('—', style: TextStyle(color: Colors.white38, fontSize: 11)));
-    final Color color;
-    if (signal.contains('(Sell)') || signal.contains('Rev Sell')) {
-      color = const Color(0xFFFF5252);
-    } else if (signal.contains('(Buy)') || signal.contains('Rev Buy')) {
-      color = const Color(0xFF00C897);
-    } else {
-      color = Colors.white54;
-    }
-    final label = signal.replaceAll('🟢 ', '').replaceAll('🔴 ', '');
-    return SizedBox(
-      width: w,
-      child: Text(label,
-        style: TextStyle(color: color, fontSize: 11, fontWeight: signal.contains('Rev') || signal.contains('Ride') || signal.contains('Reject') ? FontWeight.bold : FontWeight.normal),
         overflow: TextOverflow.ellipsis),
     );
   }

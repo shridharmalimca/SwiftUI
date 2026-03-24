@@ -26,9 +26,6 @@ class CandleModel {
   final String emaSignal;
   final double ema1Val;
   final double ema2Val;
-  final String vwapBandSignal;
-  final String stochRsiSignal;
-  final String reversalSignal;
   final String paSignal;
 
   const CandleModel({
@@ -58,9 +55,6 @@ class CandleModel {
     this.emaSignal = '',
     this.ema1Val = 0,
     this.ema2Val = 0,
-    this.vwapBandSignal = '',
-    this.stochRsiSignal = '',
-    this.reversalSignal = '',
     this.paSignal = '',
   });
 
@@ -91,9 +85,6 @@ class CandleModel {
         emaSignal:    j['ema_signal'] ?? '',
         ema1Val:      (j['ema1'] ?? 0).toDouble(),
         ema2Val:      (j['ema2'] ?? 0).toDouble(),
-        vwapBandSignal: j['vwap_band_signal'] ?? '',
-        stochRsiSignal: j['stoch_rsi_signal'] ?? '',
-        reversalSignal: j['reversal_signal'] ?? '',
         paSignal:      j['pa_signal'] ?? '',
       );
 }

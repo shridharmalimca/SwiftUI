@@ -1724,252 +1724,7 @@ def _price_action_signal(candle: dict, pa_state: dict) -> str:
 
 # ── VWAP Standard Deviation Bands ─────────────────────────────────────────────
 
-def _vwap_band_signal(close: float, high: float, low: float,
-                      vwap: float, sigma: float) -> str:
-    """Generate VWAP σ band signal.
 
-    Bands:  +3σ (extreme), +2σ (OB), +1σ (mild OB), VWAP (fair),
-            -1σ (mild OS), -2σ (OS), -3σ (extreme)
-
-    Signals (highest priority first):
-      ±3σ Ride     — close outside ±3σ (parabolic move)
-      Rev Sell/Buy — touch ±3σ, close back inside (strong reversal)
-      ±2σ Ride     — close outside ±2σ (strong trend)
-      Rev Sell/Buy — touch ±2σ, close back inside (reversal)
-      ±1σ Reject   — touch ±1σ, close back inside (weak reversal)
-      Zone labels  — positional info with (Buy)/(Sell)
-    """
-    if vwap <= 0 or sigma <= 0:
-        return ""
-    p3 = vwap + 3 * sigma
-    p2 = vwap + 2 * sigma
-    p1 = vwap + sigma
-    m1 = vwap - sigma
-    m2 = vwap - 2 * sigma
-    m3 = vwap - 3 * sigma
-
-    # Riding outside ±3σ (parabolic — extreme trend)
-    if close > p3:
-        return "\U0001f7e2 +3\u03c3 Ride (Buy)"
-    if close < m3:
-        return "\U0001f534 -3\u03c3 Ride (Sell)"
-
-    # Touch ±3σ + close back inside = strong reversal
-    if high >= p3 and close < p3:
-        return "\U0001f534 Rev Sell \u2193 3\u03c3"
-    if low <= m3 and close > m3:
-        return "\U0001f7e2 Rev Buy \u2191 3\u03c3"
-
-    # Riding outside ±2σ (strong trend — don't fade)
-    if close > p2:
-        return "\U0001f7e2 +2\u03c3 Ride (Buy)"
-    if close < m2:
-        return "\U0001f534 -2\u03c3 Ride (Sell)"
-
-    # Touch ±2σ + close back inside = reversal
-    if high >= p2 and close < p2:
-        return "\U0001f534 Rev Sell \u2193"
-    if low <= m2 and close > m2:
-        return "\U0001f7e2 Rev Buy \u2191"
-
-    # ±1σ rejection (weaker reversal)
-    if high >= p1 and close < p1:
-        return "\U0001f534 +1\u03c3 Reject (Sell)"
-    if low <= m1 and close > m1:
-        return "\U0001f7e2 -1\u03c3 Reject (Buy)"
-
-    # Zone classification
-    if close > p2:
-        return "Above +2\u03c3 (Sell)"
-    if close < m2:
-        return "Below -2\u03c3 (Buy)"
-    if close > p1:
-        return "Above +1\u03c3 (Sell)"
-    if close < m1:
-        return "Below -1\u03c3 (Buy)"
-    if close > vwap:
-        return "Above VWAP (Buy)"
-    return "Below VWAP (Sell)"
-
-
-# ── Stochastic RSI ────────────────────────────────────────────────────────────
-
-def _compute_stoch_rsi(closes: list, rsi_period: int = 14, stoch_period: int = 14,
-                       k_smooth: int = 3, d_smooth: int = 3):
-    """Compute Stochastic RSI %K and %D from a list of closes.
-    Returns {'k': float, 'd': float} or None if not enough data.
-    Needs rsi_period + stoch_period + k_smooth + d_smooth - 2 closes minimum."""
-    min_len = rsi_period + stoch_period + k_smooth + d_smooth
-    if len(closes) < min_len:
-        return None
-    # Compute RSI series for each suffix of closes
-    rsi_series = []
-    for end in range(rsi_period + 1, len(closes) + 1):
-        rsi_series.append(_compute_rsi(closes[:end], rsi_period))
-    # Need at least stoch_period RSI values
-    if len(rsi_series) < stoch_period:
-        return None
-    # Apply stochastic formula to RSI series → raw StochRSI
-    raw = []
-    for i in range(stoch_period - 1, len(rsi_series)):
-        window = rsi_series[i - stoch_period + 1:i + 1]
-        lo = min(window)
-        hi = max(window)
-        if hi - lo > 0:
-            raw.append((rsi_series[i] - lo) / (hi - lo) * 100)
-        else:
-            raw.append(50.0)
-    if len(raw) < k_smooth:
-        return None
-    # %K = SMA of raw StochRSI
-    k_vals = []
-    for i in range(k_smooth - 1, len(raw)):
-        k_vals.append(sum(raw[i - k_smooth + 1:i + 1]) / k_smooth)
-    if len(k_vals) < d_smooth:
-        return None
-    # %D = SMA of %K
-    d_vals = []
-    for i in range(d_smooth - 1, len(k_vals)):
-        d_vals.append(sum(k_vals[i - d_smooth + 1:i + 1]) / d_smooth)
-    return {"k": round(k_vals[-1], 1), "d": round(d_vals[-1], 1)}
-
-
-def _stoch_rsi_signal(sr: dict, prev_sr: dict = None) -> str:
-    """Generate Stochastic RSI signal from %K/%D values.
-    Buy:  %K crosses above %D in oversold zone (<20)
-    Sell: %K crosses below %D in overbought zone (>80)
-    """
-    if not sr:
-        return ""
-    k, d = sr["k"], sr["d"]
-    prev_k = prev_sr["k"] if prev_sr else None
-    prev_d = prev_sr["d"] if prev_sr else None
-    # Crossover detection (needs previous values)
-    if prev_k is not None and prev_d is not None:
-        was_below = prev_k <= prev_d
-        was_above = prev_k >= prev_d
-        now_above = k > d
-        now_below = k < d
-        if was_below and now_above and k <= 25:
-            return "\U0001f7e2 Buy"
-        if was_above and now_below and k >= 75:
-            return "\U0001f534 Sell"
-        # Near extreme zones without crossover
-        if was_below and now_above and k <= 40:
-            return "\U0001f7e2 Lean Buy"
-        if was_above and now_below and k >= 60:
-            return "\U0001f534 Lean Sell"
-    # Zone-only signals (no crossover data)
-    if k <= 10:
-        return "Oversold"
-    if k >= 90:
-        return "Overbought"
-    return ""
-
-
-def _reversal_signal(candle: dict, prev_candle: dict = None) -> str:
-    """Detect high-probability reversal from confluence of Camarilla + BB + Fib + StochRSI + Vol + OI + VWAP + EMA.
-
-    Returns '\U0001f7e2 Buy' or '\U0001f534 Sell' when enough signals align at a key level,
-    or '' when no reversal detected.
-
-    At key Camarilla level (S3-S5/H3-H5 or False BO/BD): need 2+ confirmations.
-    Away from key level: need 4+ confirmations (very strong confluence only).
-    """
-    level_tag = candle.get("level_tag", "")
-    level_signal = candle.get("level_signal", "")
-
-    # Identify if price is at a key Camarilla reversal level
-    at_support = False   # near support → potential buy reversal
-    at_resist = False    # near resistance → potential sell reversal
-    for tag in ("S3", "S4", "S5"):
-        if tag in level_tag:
-            at_support = True
-    for tag in ("H3", "H4", "H5"):
-        if tag in level_tag:
-            at_resist = True
-    # False breakout/breakdown = reversal at level
-    if "False BO" in level_signal:
-        at_resist = True
-    if "False BD" in level_signal:
-        at_support = True
-
-    at_key_level = at_support or at_resist
-
-    # Count buy/sell confluence from other indicators
-    buy = 0
-    sell = 0
-
-    # VWAP σ band signal
-    vb = candle.get("vwap_band_signal", "")
-    if "Rev Buy" in vb or "-1\u03c3 Reject" in vb:
-        buy += 1
-    elif "Rev Sell" in vb or "+1\u03c3 Reject" in vb:
-        sell += 1
-
-    # Fib signal
-    fib = candle.get("fib_signal", "")
-    if "Buy" in fib and "Sell" not in fib:
-        buy += 1
-    elif "Sell" in fib and "Buy" not in fib:
-        sell += 1
-
-    # Stochastic RSI signal
-    stoch = candle.get("stoch_rsi_signal", "")
-    if "Buy" in stoch:
-        buy += 1
-    elif "Sell" in stoch:
-        sell += 1
-    if "Oversold" in stoch:
-        buy += 1
-    elif "Overbought" in stoch:
-        sell += 1
-
-    # VWAP signal
-    vwap = candle.get("vwap_signal", "")
-    if "Buy Rej" in vwap or "BO VWAP" in vwap:
-        buy += 1
-    elif "Sell Rej" in vwap or "BD VWAP" in vwap:
-        sell += 1
-
-    # OI signal
-    oi = candle.get("oi_signal", "")
-    if "Short Cover" in oi or "Long Build" in oi:
-        buy += 1
-    elif "Long Unwind" in oi or "Short Build" in oi:
-        sell += 1
-
-    # Volume divergence (price vs volume direction mismatch)
-    if prev_candle:
-        cur_cl = candle.get("close", 0)
-        prev_cl = prev_candle.get("close", 0)
-        cur_vol = candle.get("volume", 0)
-        prev_vol = prev_candle.get("volume", 0)
-        if prev_vol > 0 and cur_cl > prev_cl and cur_vol < prev_vol * 0.8:
-            sell += 1  # price up but volume drying = sell warning
-        elif prev_vol > 0 and cur_cl < prev_cl and cur_vol < prev_vol * 0.8:
-            buy += 1   # price down but volume drying = buy warning
-
-    # EMA signal
-    ema = candle.get("ema_signal", "")
-    if "Bull" in ema or "Cross Up" in ema or "Above" in ema:
-        buy += 1
-    elif "Bear" in ema or "Cross Down" in ema or "Below" in ema:
-        sell += 1
-
-    # Decision thresholds
-    min_score = 2 if at_key_level else 4
-
-    if at_support and buy >= min_score:
-        return "\U0001f7e2 Buy"
-    if at_resist and sell >= min_score:
-        return "\U0001f534 Sell"
-    # Strong confluence even without key level
-    if buy >= 4:
-        return "\U0001f7e2 Buy"
-    if sell >= 4:
-        return "\U0001f534 Sell"
-    return ""
 
 
 def _fib_vwap_override(candle: dict) -> None:
@@ -2208,18 +1963,12 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
         # ── VWAP computation for REST path ──
         _cum_tp_vol = 0.0
         _cum_vol = 0.0
-        _cum_var_vol = 0.0  # cumulative Volume × (Price - VWAP)² for σ bands
         for i, c in enumerate(candles):
             tp = (c["high"] + c["low"] + c["close"]) / 3
             _cum_tp_vol += tp * c.get("volume", 0)
             _cum_vol += c.get("volume", 0)
             vwap_val = round(_cum_tp_vol / _cum_vol, 2) if _cum_vol > 0 else 0
             c["vwap"] = vwap_val
-            # Accumulate variance for σ bands
-            _cum_var_vol += c.get("volume", 0) * (tp - vwap_val) ** 2
-            _vwap_sigma = (_cum_var_vol / _cum_vol) ** 0.5 if _cum_vol > 0 else 0
-            c["vwap_band_signal"] = _vwap_band_signal(
-                c["close"], c["high"], c["low"], vwap_val, _vwap_sigma)
             c["vwap_signal"] = ""
             if vwap_val > 0 and c["close"] > 0:
                 prev_close = candles[i - 1]["close"] if i > 0 else 0
@@ -2293,18 +2042,6 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
                 c["ema1"] = round(_e1_val, 2)
                 c["ema2"] = round(_e2_val, 2)
                 c["ema_signal"] = _ema_signal(cl, _e1_val, _e2_val, ema1, ema2, c["high"], c["low"])
-
-        # ── Stochastic RSI (seeded from prev days + today closes) ──
-        _stoch_closes = list(_seed_closes)
-        _prev_stoch = None
-        for i, c in enumerate(candles):
-            _stoch_closes.append(c["close"])
-            sr = _compute_stoch_rsi(_stoch_closes)
-            c["stoch_rsi_signal"] = _stoch_rsi_signal(sr, _prev_stoch)
-            c["_stoch_data"] = sr
-            _prev_stoch = sr
-        for c in candles:
-            c.pop("_stoch_data", None)
 
         # Fibonacci golden-level signals (fixed for the day, needs full candle list)
         for i, c in enumerate(candles):
@@ -2547,8 +2284,6 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             c["strong_signal"] = label
             c["score_bd"] = bd
             _fib_vwap_override(c)  # L.Signal + VWAP → override fib_signal (after level_signal is set)
-            prev_c_rev = candles[i - 1] if i > 0 else None
-            c["reversal_signal"] = _reversal_signal(c, prev_c_rev)
             c["pa_signal"] = _price_action_signal(c, _pa_st)
 
         return {"symbol": sym, "interval": interval, "date": date_str, "candles": candles, "levels": lv.as_dict()}
@@ -3041,8 +2776,6 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                  "vol_at_candle_start": 0, "vwap_cum_tp_vol": 0, "vwap_cum_vol": 0,
                  "ema1_val": 0.0, "ema2_val": 0.0, "ema_count": 0,
                  "rsi_closes": [],
-                 "vwap_cum_var_vol": 0.0,
-                 "last_stoch_rsi": None,
                  "pa_state": _pa_initial_state()}
 
         # Seed EMA from previous days' candles for warm start
@@ -3201,14 +2934,6 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                         _uw = _v_hi - max(_v_op, _v_close)
                         if _uw / _v_cr >= 0.40:
                             enriched["vwap_signal"] = "\U0001f534 Sell Rej VWAP"
-            # ── VWAP σ band signal ──
-            if commit:
-                state["vwap_cum_var_vol"] += _v_vol * (_v_tp - _vwap_val) ** 2
-            _cum_vv = state["vwap_cum_var_vol"] + (0 if commit else _v_vol * (_v_tp - _vwap_val) ** 2)
-            _vwap_sigma = (_cum_vv / _cum_v) ** 0.5 if _cum_v > 0 else 0
-            enriched["vwap_band_signal"] = _vwap_band_signal(
-                _v_close, enriched.get("high", 0), enriched.get("low", 0),
-                _vwap_val, _vwap_sigma)
             # ── Dual EMA computation ──
             _e_close = enriched.get("close", 0)
             _e_m1 = 2 / (ema1 + 1)
@@ -3235,17 +2960,9 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             _e_hi = enriched.get("high", 0)
             _e_lo = enriched.get("low", 0)
             enriched["ema_signal"] = _ema_signal(_e_close, _e1, _e2, ema1, ema2, _e_hi, _e_lo)
-            # Accumulate closes for StochRSI (must stay before StochRSI computation)
+            # Accumulate closes for RSI seed
             if commit:
                 state["rsi_closes"].append(_e_close)
-            # ── Stochastic RSI computation ──
-            # Uses rsi_closes (same source as RSI) — read-only for forming candles
-            _stoch_cl = state["rsi_closes"] + ([enriched["close"]] if not commit else [])
-            _sr = _compute_stoch_rsi(_stoch_cl)
-            _prev_sr = state.get("last_stoch_rsi")
-            enriched["stoch_rsi_signal"] = _stoch_rsi_signal(_sr, _prev_sr)
-            if commit:
-                state["last_stoch_rsi"] = _sr
             # Level proximity + S/R flip (skip for forming candles — expensive and only meaningful on close)
             if not commit:
                 _last_committed = state["closed_candles"][-1] if state["closed_candles"] else {}
@@ -3413,7 +3130,6 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                 enriched["strong_signal"] = _last_committed.get("strong_signal", "")
                 enriched["score_bd"] = _last_committed.get("score_bd", {})
                 enriched["fib_signal"] = _last_committed.get("fib_signal", "")
-                enriched["reversal_signal"] = _last_committed.get("reversal_signal", "")
                 # PA signal — use snapshot of state for forming candle (don't mutate real state)
                 _pa_snap = copy.deepcopy(state["pa_state"])
                 enriched["pa_signal"] = _price_action_signal(enriched, _pa_snap)
@@ -3426,8 +3142,6 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             all_candles_so_far = state["closed_candles"] + [enriched]
             enriched["fib_signal"] = camarilla.fib_signal(lv, all_candles_so_far, len(all_candles_so_far) - 1)
             _fib_vwap_override(enriched)  # L.Signal + VWAP → override fib_signal
-            _prev_for_rev = state["closed_candles"][-1] if state["closed_candles"] else None
-            enriched["reversal_signal"] = _reversal_signal(enriched, _prev_for_rev)
             enriched["pa_signal"] = _price_action_signal(enriched, state["pa_state"])
             return enriched
 
@@ -3570,7 +3284,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                                              "buy_pressure": 50, "sell_pressure": 50, "flow": "—",
                                              "level_tag": "", "level_signal": "", "oi_signal": "—",
                                              "strong_score": 0, "strong_signal": "", "trade_action": "",
-                                             "ema_signal": "", "vwap_band_signal": "", "stoch_rsi_signal": "", "reversal_signal": "", "pa_signal": ""}
+                                             "ema_signal": "", "pa_signal": ""}
                     elif cur_candle:
                         # Reuse last enriched candle but update OHLCV from current forming candle
                         enriched_live = state.get("last_enriched_live")

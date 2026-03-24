@@ -20,6 +20,7 @@ Start:
 """
 
 import asyncio
+import copy
 import datetime
 import json
 import os
@@ -1598,58 +1599,127 @@ def _compute_rsi(closes: list, period: int = 14) -> float:
 
 # ── Price Action Structure (swing reversal / continuation) ────────────────────
 
-def _price_action_signal(candles: list, idx: int) -> str:
-    """OHLC swing structure: reversal and continuation signals.
+def _pa_initial_state() -> dict:
+    """Initial state for price action tracking."""
+    return {
+        "trend": "",          # "up" or "down" or ""
+        "swing_high": 0.0,    # current swing high
+        "swing_low": 0.0,     # current swing low
+        "prev_high": 0.0,
+        "prev_low": 0.0,
+        "prev_close": 0.0,
+        "hh_count": 0,        # consecutive higher-high candles
+        "ll_count": 0,        # consecutive lower-low candles
+    }
 
-    Uses last 3 candles to identify swing high/low, then checks if current
-    candle holds or breaks through those levels.
+
+def _price_action_signal(candle: dict, pa_state: dict) -> str:
+    """Dynamic OHLC swing structure — no fixed lookback window.
+
+    Compares each candle with the running swing high/low and determines:
+      HH (Higher High) + HL (Higher Low) → uptrend
+      LL (Lower Low) + LH (Lower High)  → downtrend
 
     Signals:
-      Cont Buy ↑  — close breaks above recent swing high (trend continuation up)
-      Cont Sell ↓ — close breaks below recent swing low (trend continuation down)
-      Rev Buy ↑   — wick tested swing low but close holds above (buyers defend)
-      Rev Sell ↓  — wick tested swing high but close holds below (sellers defend)
-      PB Buy      — pullback down in uptrend, holding above mid-range
-      PB Sell     — pullback up in downtrend, holding below mid-range
+      Cont Buy ↑  — HH in established uptrend (continuation)
+      Cont Sell ↓ — LL in established downtrend (continuation)
+      Rev Buy ↑   — low tested swing low but close held above (buyers defend)
+      Rev Sell ↓  — high tested swing high but close held below (sellers defend)
+      BOS Buy ↑   — break of structure: HH in downtrend (trend reversal)
+      BOS Sell ↓  — break of structure: LL in uptrend (trend reversal)
+      PB Buy      — pullback in uptrend (lower close but holding above swing low)
+      PB Sell     — pullback in downtrend (higher close but holding below swing high)
     """
-    if idx < 3:
-        return ""
-    c = candles[idx]
-    cur_close = c.get("close", 0)
-    cur_high  = c.get("high", 0)
-    cur_low   = c.get("low", 0)
-    if cur_close <= 0:
+    h  = candle.get("high", 0.0)
+    l  = candle.get("low", 0.0)
+    cl = candle.get("close", 0.0)
+    if cl <= 0:
         return ""
 
-    # Recent swing levels from last 3 candles
-    swing_low  = min(candles[idx - j].get("low", 0)  for j in range(1, 4))
-    swing_high = max(candles[idx - j].get("high", 0) for j in range(1, 4))
-    prev_close = candles[idx - 1].get("close", 0)
+    prev_h  = pa_state["prev_high"]
+    prev_l  = pa_state["prev_low"]
+    prev_cl = pa_state["prev_close"]
+    sw_h    = pa_state["swing_high"]
+    sw_l    = pa_state["swing_low"]
+    trend   = pa_state["trend"]
 
-    # Break above swing high → continuation buy
-    if cur_close > swing_high:
-        return "\U0001f7e2 Cont Buy \u2191"
+    # First candle — just seed state
+    if prev_h <= 0:
+        pa_state["prev_high"]  = h
+        pa_state["prev_low"]   = l
+        pa_state["prev_close"] = cl
+        pa_state["swing_high"] = h
+        pa_state["swing_low"]  = l
+        return ""
 
-    # Break below swing low → continuation sell
-    if cur_close < swing_low:
-        return "\U0001f534 Cont Sell \u2193"
+    # Determine candle structure vs previous candle
+    is_hh = h > prev_h   # higher high
+    is_hl = l > prev_l   # higher low
+    is_ll = l < prev_l   # lower low
+    is_lh = h < prev_h   # lower high
 
-    # Wick tested swing low but close held → reversal buy
-    if cur_low <= swing_low and cur_close > swing_low:
-        return "\U0001f7e2 Rev Buy \u2191"
+    signal = ""
 
-    # Wick tested swing high but close held → reversal sell
-    if cur_high >= swing_high and cur_close < swing_high:
-        return "\U0001f534 Rev Sell \u2193"
+    # ── Reversal: wick tests swing level but close holds ──
+    if sw_l > 0 and l <= sw_l and cl > sw_l:
+        signal = "\U0001f7e2 Rev Buy \u2191"
+        pa_state["swing_low"] = l
+        pa_state["ll_count"] = 0
+        pa_state["hh_count"] = 1
+        pa_state["trend"] = "up"
+    elif sw_h > 0 and h >= sw_h and cl < sw_h:
+        signal = "\U0001f534 Rev Sell \u2193"
+        pa_state["swing_high"] = h
+        pa_state["hh_count"] = 0
+        pa_state["ll_count"] = 1
+        pa_state["trend"] = "down"
 
-    # Pullback detection
-    mid = (swing_low + swing_high) / 2
-    if cur_close > mid and cur_close > prev_close:
-        return "PB Buy"
-    if cur_close < mid and cur_close < prev_close:
-        return "PB Sell"
+    # ── Break of Structure (BOS): trend flips ──
+    elif is_hh and trend == "down":
+        signal = "\U0001f7e2 BOS Buy \u2191"
+        pa_state["swing_high"] = h
+        pa_state["hh_count"] = 1
+        pa_state["ll_count"] = 0
+        pa_state["trend"] = "up"
+    elif is_ll and trend == "up":
+        signal = "\U0001f534 BOS Sell \u2193"
+        pa_state["swing_low"] = l
+        pa_state["ll_count"] = 1
+        pa_state["hh_count"] = 0
+        pa_state["trend"] = "down"
 
-    return ""
+    # ── Continuation: HH in uptrend, LL in downtrend ──
+    elif is_hh and (trend == "up" or trend == ""):
+        pa_state["swing_high"] = h
+        pa_state["hh_count"] += 1
+        pa_state["ll_count"] = 0
+        pa_state["trend"] = "up"
+        signal = "\U0001f7e2 Cont Buy \u2191" if pa_state["hh_count"] >= 2 else ""
+    elif is_ll and (trend == "down" or trend == ""):
+        pa_state["swing_low"] = l
+        pa_state["ll_count"] += 1
+        pa_state["hh_count"] = 0
+        pa_state["trend"] = "down"
+        signal = "\U0001f534 Cont Sell \u2193" if pa_state["ll_count"] >= 2 else ""
+
+    # ── Pullback: counter-move that holds within structure ──
+    elif trend == "up" and cl < prev_cl and l > sw_l:
+        signal = "PB Buy"
+    elif trend == "down" and cl > prev_cl and h < sw_h:
+        signal = "PB Sell"
+
+    # ── Update swing levels on HL / LH ──
+    if is_hl and l > sw_l:
+        pa_state["swing_low"] = l   # rising floor
+    if is_lh and h < sw_h:
+        pa_state["swing_high"] = h  # falling ceiling
+
+    # Always update prev candle
+    pa_state["prev_high"]  = h
+    pa_state["prev_low"]   = l
+    pa_state["prev_close"] = cl
+
+    return signal
 
 
 # ── VWAP Standard Deviation Bands ─────────────────────────────────────────────
@@ -2469,6 +2539,7 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
                 c["oi_signal"] = "—"
 
         # Compute strong signal (needs all fields including trend + OI)
+        _pa_st = _pa_initial_state()
         for i, c in enumerate(candles):
             prev_c = candles[i - 1] if i > 0 else None
             score, label, bd = _strong_signal(c, prev=prev_c, lv=lv)
@@ -2478,7 +2549,7 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             _fib_vwap_override(c)  # L.Signal + VWAP → override fib_signal (after level_signal is set)
             prev_c_rev = candles[i - 1] if i > 0 else None
             c["reversal_signal"] = _reversal_signal(c, prev_c_rev)
-            c["pa_signal"] = _price_action_signal(candles, i)
+            c["pa_signal"] = _price_action_signal(c, _pa_st)
 
         return {"symbol": sym, "interval": interval, "date": date_str, "candles": candles, "levels": lv.as_dict()}
     except Exception as e:
@@ -2971,7 +3042,8 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                  "ema1_val": 0.0, "ema2_val": 0.0, "ema_count": 0,
                  "rsi_closes": [],
                  "vwap_cum_var_vol": 0.0,
-                 "last_stoch_rsi": None}
+                 "last_stoch_rsi": None,
+                 "pa_state": _pa_initial_state()}
 
         # Seed EMA from previous days' candles for warm start
         try:
@@ -3342,9 +3414,9 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                 enriched["score_bd"] = _last_committed.get("score_bd", {})
                 enriched["fib_signal"] = _last_committed.get("fib_signal", "")
                 enriched["reversal_signal"] = _last_committed.get("reversal_signal", "")
-                # PA signal is lightweight (just OHLC comparison), compute for forming candle
-                all_for_pa = state["closed_candles"] + [enriched]
-                enriched["pa_signal"] = _price_action_signal(all_for_pa, len(all_for_pa) - 1)
+                # PA signal — use snapshot of state for forming candle (don't mutate real state)
+                _pa_snap = copy.deepcopy(state["pa_state"])
+                enriched["pa_signal"] = _price_action_signal(enriched, _pa_snap)
                 return enriched
             score, label, bd = _strong_signal(enriched, prev=prev_enriched, lv=lv)
             enriched["strong_score"] = score
@@ -3356,8 +3428,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             _fib_vwap_override(enriched)  # L.Signal + VWAP → override fib_signal
             _prev_for_rev = state["closed_candles"][-1] if state["closed_candles"] else None
             enriched["reversal_signal"] = _reversal_signal(enriched, _prev_for_rev)
-            all_for_pa = state["closed_candles"] + [enriched]
-            enriched["pa_signal"] = _price_action_signal(all_for_pa, len(all_for_pa) - 1)
+            enriched["pa_signal"] = _price_action_signal(enriched, state["pa_state"])
             return enriched
 
         # ── Send historical candles using _ws_enrich_full ──

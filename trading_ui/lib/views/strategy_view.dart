@@ -857,11 +857,17 @@ class _StrategyViewState extends State<StrategyView> {
     if (signal.isEmpty) return SizedBox(width: w, child: const Text('—', style: TextStyle(color: Colors.white38, fontSize: 11)));
     final Color color;
     final bool bold;
-    if (signal.contains('Cont Buy') || signal.contains('Rev Buy')) {
+    if (signal.contains('BOS Buy') || signal.contains('Rev Buy')) {
       color = const Color(0xFF00C897);
       bold = true;
-    } else if (signal.contains('Cont Sell') || signal.contains('Rev Sell')) {
+    } else if (signal.contains('BOS Sell') || signal.contains('Rev Sell')) {
       color = const Color(0xFFFF5252);
+      bold = true;
+    } else if (signal.contains('Cont Buy')) {
+      color = const Color(0xFF81C784);
+      bold = true;
+    } else if (signal.contains('Cont Sell')) {
+      color = const Color(0xFFEF9A9A);
       bold = true;
     } else if (signal.contains('PB Buy')) {
       color = const Color(0xFF81C784);

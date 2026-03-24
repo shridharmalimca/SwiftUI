@@ -81,8 +81,11 @@ class _MainShellState extends State<MainShell> with SingleTickerProviderStateMix
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final vm = context.read<StrategyViewModel>();
-    // Pause UI updates when window loses focus; resume on regain
-    vm.setPaused(state != AppLifecycleState.resumed);
+    // Only pause when fully hidden/paused, NOT on 'inactive' (which fires
+    // during window resize, focus change, etc. on macOS)
+    final shouldPause = state == AppLifecycleState.paused ||
+                        state == AppLifecycleState.hidden;
+    vm.setPaused(shouldPause);
   }
 
   @override

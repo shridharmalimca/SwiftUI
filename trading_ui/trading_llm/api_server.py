@@ -1650,8 +1650,8 @@ def _price_action_signal(candle: dict, pa_state: dict) -> str:
         elif phase == "descending":
             parts.append("Low %.0f" % prev_l)
             pa_state["swing_low"] = prev_l
-        parts.append("\U0001f7e2 Buy \u2191")
-        parts.append("\U0001f534 Sell \u2193")
+        parts.append("\U0001f7e2 BH %.0f" % h)
+        parts.append("\U0001f534 BL %.0f" % l)
         # Phase follows close direction
         if candle.get("close", 0) >= candle.get("open", 0):
             pa_state["phase"] = "ascending"
@@ -1661,13 +1661,13 @@ def _price_action_signal(candle: dict, pa_state: dict) -> str:
         if phase == "descending":
             parts.append("Low %.0f" % prev_l)
             pa_state["swing_low"] = prev_l
-        parts.append("\U0001f7e2 Buy \u2191")
+        parts.append("\U0001f7e2 BH %.0f" % h)
         pa_state["phase"] = "ascending"
     elif new_low and not new_high:
         if phase == "ascending":
             parts.append("High %.0f" % prev_h)
             pa_state["swing_high"] = prev_h
-        parts.append("\U0001f534 Sell \u2193")
+        parts.append("\U0001f534 BL %.0f" % l)
         pa_state["phase"] = "descending"
     else:
         # Neither new high nor new low → inside bar

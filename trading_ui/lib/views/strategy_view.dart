@@ -835,9 +835,9 @@ class _StrategyViewState extends State<StrategyView> {
       if (i > 0) spans.add(const TextSpan(text: ' · ', style: TextStyle(color: Colors.white24, fontSize: 11)));
       final s = segments[i];
       final Color c;
-      if (s.contains('Buy')) {
+      if (s.contains('BH')) {
         c = const Color(0xFF00C897);
-      } else if (s.contains('Sell')) {
+      } else if (s.contains('BL')) {
         c = const Color(0xFFFF5252);
       } else if (s.startsWith('High')) {
         c = const Color(0xFFFF5252);

@@ -29,6 +29,7 @@ class CandleModel {
   final String vwapBandSignal;
   final String stochRsiSignal;
   final String reversalSignal;
+  final String paSignal;
 
   const CandleModel({
     required this.time,
@@ -60,6 +61,7 @@ class CandleModel {
     this.vwapBandSignal = '',
     this.stochRsiSignal = '',
     this.reversalSignal = '',
+    this.paSignal = '',
   });
 
   factory CandleModel.fromJson(Map<String, dynamic> j) => CandleModel(
@@ -92,6 +94,7 @@ class CandleModel {
         vwapBandSignal: j['vwap_band_signal'] ?? '',
         stochRsiSignal: j['stoch_rsi_signal'] ?? '',
         reversalSignal: j['reversal_signal'] ?? '',
+        paSignal:      j['pa_signal'] ?? '',
       );
 }
 

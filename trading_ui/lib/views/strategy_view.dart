@@ -333,7 +333,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  final cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Zone', 'Signal', 'L.Signal', 'VWAP\u03c3', 'StochRSI', 'Reversal', 'Fib', 'E${vm.ema1}/E${vm.ema2}', 'VWAP', 'EMA', 'Reason'];
+  final cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Zone', 'Signal', 'PA', 'L.Signal', 'VWAP\u03c3', 'StochRSI', 'Reversal', 'Fib', 'E${vm.ema1}/E${vm.ema2}', 'VWAP', 'EMA', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -347,7 +347,7 @@ class _StrategyViewState extends State<StrategyView> {
               scrollDirection: Axis.horizontal,
               controller: _hScrollCtrl,
               child: SizedBox(
-                width: 1995,
+                width: 2085,
               child: Column(
                 children: [
                   _tableRow(cells: cols, header: true),
@@ -571,15 +571,16 @@ class _StrategyViewState extends State<StrategyView> {
               _cell(cells[4], 150,  header: header),   // OI Activity
               _cell(cells[5], 120,  header: header),   // Zone
               _cell(cells[6], 80,   header: header),   // Signal
-              _cell(cells[7], 170,  header: header),   // L.Signal
-              _cell(cells[8], 130,  header: header),   // VWAPσ
-              _cell(cells[9], 80,   header: header),   // StochRSI
-              _cell(cells[10], 80,  header: header),   // Reversal
-              _cell(cells[11], 120,  header: header),  // Fib
-              _cell(cells[12], 110, header: header),   // EMA Val
-              _cell(cells[13], 100, header: header),   // VWAP
-              _cell(cells[14], 100, header: header),   // EMA
-              SizedBox(width: 200, child: Text(cells[15],
+              _cell(cells[7], 90,   header: header),   // PA
+              _cell(cells[8], 170,  header: header),   // L.Signal
+              _cell(cells[9], 130,  header: header),   // VWAPσ
+              _cell(cells[10], 80,   header: header),  // StochRSI
+              _cell(cells[11], 80,  header: header),   // Reversal
+              _cell(cells[12], 120,  header: header),  // Fib
+              _cell(cells[13], 110, header: header),   // EMA Val
+              _cell(cells[14], 100, header: header),   // VWAP
+              _cell(cells[15], 100, header: header),   // EMA
+              SizedBox(width: 200, child: Text(cells[16],
                   style: TextStyle(
                       color: header ? Colors.white70 : Colors.white54,
                       fontSize: header ? 11 : 12,
@@ -622,6 +623,7 @@ class _StrategyViewState extends State<StrategyView> {
             _bdCell(c.oiSignal,                  150, c.scoreBd, 'oi', color: oiColor, bold: !c.oiSignal.contains('—')),
             _bdZoneCell(c.zone,                  120, c.scoreBd),
             _bdSignalCell(c.signal, sigColor,     80, c.scoreBd),
+            _paCell(c.paSignal, 90),
             _bdCell(c.levelSignal,               170, c.scoreBd, 'lvl_sig', color: lsColor, bold: c.levelSignal.isNotEmpty),
             _vwapBandCell(c.vwapBandSignal, 130),
             _stochRsiCell(c.stochRsiSignal, 80),
@@ -847,6 +849,35 @@ class _StrategyViewState extends State<StrategyView> {
           style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.bold),
           textAlign: TextAlign.center),
       ),
+    );
+  }
+
+  // Price Action structure cell
+  Widget _paCell(String signal, double w) {
+    if (signal.isEmpty) return SizedBox(width: w, child: const Text('—', style: TextStyle(color: Colors.white38, fontSize: 11)));
+    final Color color;
+    final bool bold;
+    if (signal.contains('Cont Buy') || signal.contains('Rev Buy')) {
+      color = const Color(0xFF00C897);
+      bold = true;
+    } else if (signal.contains('Cont Sell') || signal.contains('Rev Sell')) {
+      color = const Color(0xFFFF5252);
+      bold = true;
+    } else if (signal.contains('PB Buy')) {
+      color = const Color(0xFF81C784);
+      bold = false;
+    } else if (signal.contains('PB Sell')) {
+      color = const Color(0xFFEF9A9A);
+      bold = false;
+    } else {
+      color = Colors.white54;
+      bold = false;
+    }
+    final label = signal.replaceAll('🟢 ', '').replaceAll('🔴 ', '');
+    return SizedBox(
+      width: w,
+      child: Text(label, style: TextStyle(color: color, fontSize: 11, fontWeight: bold ? FontWeight.bold : FontWeight.normal),
+        overflow: TextOverflow.ellipsis),
     );
   }
 

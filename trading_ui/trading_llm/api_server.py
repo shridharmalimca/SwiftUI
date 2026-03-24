@@ -1596,6 +1596,62 @@ def _compute_rsi(closes: list, period: int = 14) -> float:
 
 
 
+# ── Price Action Structure (swing reversal / continuation) ────────────────────
+
+def _price_action_signal(candles: list, idx: int) -> str:
+    """OHLC swing structure: reversal and continuation signals.
+
+    Uses last 3 candles to identify swing high/low, then checks if current
+    candle holds or breaks through those levels.
+
+    Signals:
+      Cont Buy ↑  — close breaks above recent swing high (trend continuation up)
+      Cont Sell ↓ — close breaks below recent swing low (trend continuation down)
+      Rev Buy ↑   — wick tested swing low but close holds above (buyers defend)
+      Rev Sell ↓  — wick tested swing high but close holds below (sellers defend)
+      PB Buy      — pullback down in uptrend, holding above mid-range
+      PB Sell     — pullback up in downtrend, holding below mid-range
+    """
+    if idx < 3:
+        return ""
+    c = candles[idx]
+    cur_close = c.get("close", 0)
+    cur_high  = c.get("high", 0)
+    cur_low   = c.get("low", 0)
+    if cur_close <= 0:
+        return ""
+
+    # Recent swing levels from last 3 candles
+    swing_low  = min(candles[idx - j].get("low", 0)  for j in range(1, 4))
+    swing_high = max(candles[idx - j].get("high", 0) for j in range(1, 4))
+    prev_close = candles[idx - 1].get("close", 0)
+
+    # Break above swing high → continuation buy
+    if cur_close > swing_high:
+        return "\U0001f7e2 Cont Buy \u2191"
+
+    # Break below swing low → continuation sell
+    if cur_close < swing_low:
+        return "\U0001f534 Cont Sell \u2193"
+
+    # Wick tested swing low but close held → reversal buy
+    if cur_low <= swing_low and cur_close > swing_low:
+        return "\U0001f7e2 Rev Buy \u2191"
+
+    # Wick tested swing high but close held → reversal sell
+    if cur_high >= swing_high and cur_close < swing_high:
+        return "\U0001f534 Rev Sell \u2193"
+
+    # Pullback detection
+    mid = (swing_low + swing_high) / 2
+    if cur_close > mid and cur_close > prev_close:
+        return "PB Buy"
+    if cur_close < mid and cur_close < prev_close:
+        return "PB Sell"
+
+    return ""
+
+
 # ── VWAP Standard Deviation Bands ─────────────────────────────────────────────
 
 def _vwap_band_signal(close: float, high: float, low: float,
@@ -2422,6 +2478,7 @@ def get_candles(symbol: str, exchange: str = "NFO", interval: int = 15,
             _fib_vwap_override(c)  # L.Signal + VWAP → override fib_signal (after level_signal is set)
             prev_c_rev = candles[i - 1] if i > 0 else None
             c["reversal_signal"] = _reversal_signal(c, prev_c_rev)
+            c["pa_signal"] = _price_action_signal(candles, i)
 
         return {"symbol": sym, "interval": interval, "date": date_str, "candles": candles, "levels": lv.as_dict()}
     except Exception as e:
@@ -3285,6 +3342,9 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                 enriched["score_bd"] = _last_committed.get("score_bd", {})
                 enriched["fib_signal"] = _last_committed.get("fib_signal", "")
                 enriched["reversal_signal"] = _last_committed.get("reversal_signal", "")
+                # PA signal is lightweight (just OHLC comparison), compute for forming candle
+                all_for_pa = state["closed_candles"] + [enriched]
+                enriched["pa_signal"] = _price_action_signal(all_for_pa, len(all_for_pa) - 1)
                 return enriched
             score, label, bd = _strong_signal(enriched, prev=prev_enriched, lv=lv)
             enriched["strong_score"] = score
@@ -3296,6 +3356,8 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
             _fib_vwap_override(enriched)  # L.Signal + VWAP → override fib_signal
             _prev_for_rev = state["closed_candles"][-1] if state["closed_candles"] else None
             enriched["reversal_signal"] = _reversal_signal(enriched, _prev_for_rev)
+            all_for_pa = state["closed_candles"] + [enriched]
+            enriched["pa_signal"] = _price_action_signal(all_for_pa, len(all_for_pa) - 1)
             return enriched
 
         # ── Send historical candles using _ws_enrich_full ──
@@ -3437,7 +3499,7 @@ async def ws_live(websocket: WebSocket, symbol: str, exchange: str = "NFO", inte
                                              "buy_pressure": 50, "sell_pressure": 50, "flow": "—",
                                              "level_tag": "", "level_signal": "", "oi_signal": "—",
                                              "strong_score": 0, "strong_signal": "", "trade_action": "",
-                                             "ema_signal": "", "vwap_band_signal": "", "stoch_rsi_signal": "", "reversal_signal": ""}
+                                             "ema_signal": "", "vwap_band_signal": "", "stoch_rsi_signal": "", "reversal_signal": "", "pa_signal": ""}
                     elif cur_candle:
                         # Reuse last enriched candle but update OHLCV from current forming candle
                         enriched_live = state.get("last_enriched_live")

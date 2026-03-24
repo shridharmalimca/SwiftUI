@@ -333,7 +333,7 @@ class _StrategyViewState extends State<StrategyView> {
       );
     }
 
-  final cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Zone', 'Signal', 'PA', 'L.Signal', 'Fib', 'E${vm.ema1}/E${vm.ema2}', 'VWAP', 'EMA', 'Reason'];
+  final cols = ['Time', 'Close', 'Vol', 'Level', 'OI Activity', 'Zone', 'Signal', 'PA', 'Fib', 'E${vm.ema1}/E${vm.ema2}', 'VWAP', 'EMA', 'Reason'];
     return Column(
       children: [
         // Live candle banner (when live feed is active)
@@ -347,7 +347,7 @@ class _StrategyViewState extends State<StrategyView> {
               scrollDirection: Axis.horizontal,
               controller: _hScrollCtrl,
               child: SizedBox(
-                width: 1805,
+                width: 1685,
               child: Column(
                 children: [
                   _tableRow(cells: cols, header: true),
@@ -567,17 +567,16 @@ class _StrategyViewState extends State<StrategyView> {
               _cell(cells[0], 130,  header: header),   // Time
               _cell(cells[1], 72,   header: header),   // Close
               _cell(cells[2], 120,  header: header),   // Vol
-              _cell(cells[3], 150,  header: header),   // Level
+              _cell(cells[3], 200,  header: header),   // Level
               _cell(cells[4], 150,  header: header),   // OI Activity
               _cell(cells[5], 120,  header: header),   // Zone
               _cell(cells[6], 80,   header: header),   // Signal
               _cell(cells[7], 100,  header: header),   // PA
-              _cell(cells[8], 170,  header: header),   // L.Signal
-              _cell(cells[9], 120,  header: header),   // Fib
-              _cell(cells[10], 110, header: header),   // EMA Val
-              _cell(cells[11], 100, header: header),   // VWAP
-              _cell(cells[12], 100, header: header),   // EMA
-              SizedBox(width: 200, child: Text(cells[13],
+              _cell(cells[8], 120,  header: header),   // Fib
+              _cell(cells[9], 110,  header: header),   // EMA Val
+              _cell(cells[10], 100, header: header),   // VWAP
+              _cell(cells[11], 100, header: header),   // EMA
+              SizedBox(width: 200, child: Text(cells[12],
                   style: TextStyle(
                       color: header ? Colors.white70 : Colors.white54,
                       fontSize: header ? 11 : 12,
@@ -600,11 +599,6 @@ class _StrategyViewState extends State<StrategyView> {
         : c.oiSignal.contains('Short Build') || c.oiSignal.contains('Long Unwind')
             ? const Color(0xFFFF5252)
             : Colors.white38;
-    final lsColor = c.levelSignal.contains('SELL') || c.levelSignal.contains('Breakdown')
-        ? const Color(0xFFFF5252)
-        : c.levelSignal.contains('BUY') || c.levelSignal.contains('Breakout')
-            ? const Color(0xFF00C897)
-            : Colors.white54;
     return Container(
         decoration: BoxDecoration(
           color: highlight ? const Color(0xFF16213E) : Colors.transparent,
@@ -616,12 +610,11 @@ class _StrategyViewState extends State<StrategyView> {
             _cell(isLive ? '🔄 ${c.time}' : c.time, 130, color: isLive ? const Color(0xFF00C897) : null),
             _cell(c.close.toStringAsFixed(2),    72, bold: true),
             _bdCell(c.volSignal != '—' ? c.volSignal : c.volume > 0 ? _fmtVol(c.volume) : '—', 120, c.scoreBd, 'volume', color: volColor),
-            _bdCell2(c.levelTag,                 150, c.scoreBd, 'lvl_brk', 'flip', color: c.levelTag.contains('Fresh') ? const Color(0xFF00C897) : c.levelTag.contains('Flip') ? Colors.amber : c.levelTag.contains('Weak') ? const Color(0xFFFF5252) : Colors.white54, bold: c.levelTag.isNotEmpty),
+            _levelCell(c.levelTag, c.levelSignal, 200, c.scoreBd),
             _bdCell(c.oiSignal,                  150, c.scoreBd, 'oi', color: oiColor, bold: !c.oiSignal.contains('—')),
             _bdZoneCell(c.zone,                  120, c.scoreBd),
             _bdSignalCell(c.signal, sigColor,     80, c.scoreBd),
             _paCell(c.paSignal, 100),
-            _bdCell(c.levelSignal,               170, c.scoreBd, 'lvl_sig', color: lsColor, bold: c.levelSignal.isNotEmpty),
             _fibCell(c.fibSignal, 120),
             _emaValCell(c.ema1Val, c.ema2Val, 110),
             _vwapCell(c.vwapSignal, 100),
@@ -796,6 +789,38 @@ class _StrategyViewState extends State<StrategyView> {
               fontWeight: bold ? FontWeight.bold : FontWeight.normal)),
           TextSpan(text: ' ($v)', style: TextStyle(color: ptColor, fontSize: 9, fontWeight: FontWeight.bold)),
         ]),
+      ),
+    );
+  }
+
+  // Combined Level + L.Signal cell
+  Widget _levelCell(String tag, String signal, double w, Map<String, int> bd) {
+    final tagColor = tag.contains('Fresh') ? const Color(0xFF00C897)
+        : tag.contains('Flip') ? Colors.amber
+        : tag.contains('Weak') ? const Color(0xFFFF5252)
+        : Colors.white54;
+    final sigColor = signal.contains('SELL') || signal.contains('Breakdown')
+        ? const Color(0xFFFF5252)
+        : signal.contains('BUY') || signal.contains('Breakout')
+            ? const Color(0xFF00C897)
+            : Colors.white54;
+    final parts = <InlineSpan>[];
+    if (tag.isNotEmpty) {
+      parts.add(TextSpan(text: tag, style: TextStyle(color: tagColor, fontSize: 11, fontWeight: FontWeight.bold)));
+    }
+    if (tag.isNotEmpty && signal.isNotEmpty) {
+      parts.add(const TextSpan(text: ' · ', style: TextStyle(color: Colors.white24, fontSize: 11)));
+    }
+    if (signal.isNotEmpty) {
+      parts.add(TextSpan(text: signal, style: TextStyle(color: sigColor, fontSize: 11, fontWeight: FontWeight.bold)));
+    }
+    if (parts.isEmpty) return SizedBox(width: w);
+    return SizedBox(
+      width: w,
+      child: RichText(
+        text: TextSpan(children: parts),
+        overflow: TextOverflow.ellipsis,
+        maxLines: 1,
       ),
     );
   }

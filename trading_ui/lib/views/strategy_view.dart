@@ -347,7 +347,7 @@ class _StrategyViewState extends State<StrategyView> {
               scrollDirection: Axis.horizontal,
               controller: _hScrollCtrl,
               child: SizedBox(
-                width: 1685,
+                width: 1745,
               child: Column(
                 children: [
                   _tableRow(cells: cols, header: true),
@@ -571,7 +571,7 @@ class _StrategyViewState extends State<StrategyView> {
               _cell(cells[4], 150,  header: header),   // OI Activity
               _cell(cells[5], 120,  header: header),   // Zone
               _cell(cells[6], 80,   header: header),   // Signal
-              _cell(cells[7], 100,  header: header),   // PA
+              _cell(cells[7], 160,  header: header),   // PA
               _cell(cells[8], 120,  header: header),   // Fib
               _cell(cells[9], 110,  header: header),   // EMA Val
               _cell(cells[10], 100, header: header),   // VWAP
@@ -614,7 +614,7 @@ class _StrategyViewState extends State<StrategyView> {
             _bdCell(c.oiSignal,                  150, c.scoreBd, 'oi', color: oiColor, bold: !c.oiSignal.contains('—')),
             _bdZoneCell(c.zone,                  120, c.scoreBd),
             _bdSignalCell(c.signal, sigColor,     80, c.scoreBd),
-            _paCell(c.paSignal, 100),
+            _paCell(c.paSignal, 160),
             _fibCell(c.fibSignal, 120),
             _emaValCell(c.ema1Val, c.ema2Val, 110),
             _vwapCell(c.vwapSignal, 100),
@@ -825,35 +825,34 @@ class _StrategyViewState extends State<StrategyView> {
     );
   }
 
-  // Price Action structure cell
+  // Price Action structure cell — supports combined signals with · separator
   Widget _paCell(String signal, double w) {
     if (signal.isEmpty) return SizedBox(width: w, child: const Text('—', style: TextStyle(color: Colors.white38, fontSize: 11)));
-    final Color color;
-    final bool bold;
-    if (signal.contains('Buy')) {
-      color = const Color(0xFF00C897);
-      bold = true;
-    } else if (signal.contains('Sell')) {
-      color = const Color(0xFFFF5252);
-      bold = true;
-    } else if (signal.startsWith('High')) {
-      color = const Color(0xFFFF5252);
-      bold = true;
-    } else if (signal.startsWith('Low')) {
-      color = const Color(0xFF00C897);
-      bold = true;
-    } else if (signal == 'Inside') {
-      color = Colors.white38;
-      bold = false;
-    } else {
-      color = Colors.white54;
-      bold = false;
+    final clean = signal.replaceAll('🟢 ', '').replaceAll('🔴 ', '');
+    final segments = clean.split(' · ');
+    final spans = <InlineSpan>[];
+    for (var i = 0; i < segments.length; i++) {
+      if (i > 0) spans.add(const TextSpan(text: ' · ', style: TextStyle(color: Colors.white24, fontSize: 11)));
+      final s = segments[i];
+      final Color c;
+      if (s.contains('Buy')) {
+        c = const Color(0xFF00C897);
+      } else if (s.contains('Sell')) {
+        c = const Color(0xFFFF5252);
+      } else if (s.startsWith('High')) {
+        c = const Color(0xFFFF5252);
+      } else if (s.startsWith('Low')) {
+        c = const Color(0xFF00C897);
+      } else if (s == 'Inside') {
+        c = Colors.white38;
+      } else {
+        c = Colors.white54;
+      }
+      spans.add(TextSpan(text: s, style: TextStyle(color: c, fontSize: 11, fontWeight: FontWeight.bold)));
     }
-    final label = signal.replaceAll('🟢 ', '').replaceAll('🔴 ', '');
     return SizedBox(
       width: w,
-      child: Text(label, style: TextStyle(color: color, fontSize: 11, fontWeight: bold ? FontWeight.bold : FontWeight.normal),
-        overflow: TextOverflow.ellipsis),
+      child: RichText(text: TextSpan(children: spans), overflow: TextOverflow.ellipsis, maxLines: 1),
     );
   }
 

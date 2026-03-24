@@ -1615,9 +1615,11 @@ def _price_action_signal(candle: dict, pa_state: dict) -> str:
 
     Logic:
       Ascending (making new highs): each candle high > prev high → Buy ↑
-      Swing High confirmed: candle high fails to exceed prev high → High {price}
+      Swing High confirmed: candle fails to make new high → High {price}
       Descending (making new lows): each candle low < prev low → Sell ↓
-      Swing Low confirmed: candle low fails to go below prev low → Low {price}
+      Swing Low confirmed: candle fails to make new low → Low {price}
+      Phase change shows both: High {price} · Sell ↓  or  Low {price} · Buy ↑
+      Outside bar (both new high & low): Buy ↑ · Sell ↓
       Inside bar: neither new high nor new low → Inside
     """
     h  = candle.get("high", 0.0)
@@ -1638,41 +1640,44 @@ def _price_action_signal(candle: dict, pa_state: dict) -> str:
     new_high = h > prev_h   # this candle made a higher high
     new_low  = l < prev_l   # this candle made a lower low
 
-    signal = ""
+    parts = []
 
     if new_high and new_low:
-        # Outside bar — both new high and new low; follow close direction
+        # Outside bar — both new high and new low
+        if phase == "ascending":
+            parts.append("High %.0f" % prev_h)
+            pa_state["swing_high"] = prev_h
+        elif phase == "descending":
+            parts.append("Low %.0f" % prev_l)
+            pa_state["swing_low"] = prev_l
+        parts.append("\U0001f7e2 Buy \u2191")
+        parts.append("\U0001f534 Sell \u2193")
+        # Phase follows close direction
         if candle.get("close", 0) >= candle.get("open", 0):
-            signal = "\U0001f7e2 Buy \u2191"
             pa_state["phase"] = "ascending"
         else:
-            signal = "\U0001f534 Sell \u2193"
             pa_state["phase"] = "descending"
     elif new_high and not new_low:
         if phase == "descending":
-            # Was descending, now first higher high → swing low confirmed
-            signal = "Low %.0f" % prev_l
+            parts.append("Low %.0f" % prev_l)
             pa_state["swing_low"] = prev_l
-        else:
-            signal = "\U0001f7e2 Buy \u2191"
+        parts.append("\U0001f7e2 Buy \u2191")
         pa_state["phase"] = "ascending"
     elif new_low and not new_high:
         if phase == "ascending":
-            # Was ascending, now first lower low → swing high confirmed
-            signal = "High %.0f" % prev_h
+            parts.append("High %.0f" % prev_h)
             pa_state["swing_high"] = prev_h
-        else:
-            signal = "\U0001f534 Sell \u2193"
+        parts.append("\U0001f534 Sell \u2193")
         pa_state["phase"] = "descending"
     else:
         # Neither new high nor new low → inside bar
-        signal = "Inside"
+        parts.append("Inside")
 
     # Update prev candle
     pa_state["prev_high"] = h
     pa_state["prev_low"]  = l
 
-    return signal
+    return " \u00b7 ".join(parts)
 
 
 # ── VWAP Standard Deviation Bands ─────────────────────────────────────────────

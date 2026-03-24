@@ -50,7 +50,7 @@ class StrategyViewModel extends ChangeNotifier {
   int    _liveLotSize   = 1;
   int    _liveMinScore  = 50;
   bool   _liveCloseOnOpp = false;
-  bool   _liveKiteOrders = false;  // Paper (false) vs Live Kite (true)
+  bool   _liveKiteOrders = true;   // Live Kite (true=default) vs Paper (false)
   // Rule: candle index after which new entries are blocked (cooldown after SL)
   int    _slCooldownUntil = -1;
 

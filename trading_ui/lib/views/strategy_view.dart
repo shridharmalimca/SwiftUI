@@ -1057,9 +1057,9 @@ class _StrategyViewState extends State<StrategyView> {
             // Paper / Live Kite toggle
             Row(mainAxisSize: MainAxisSize.min, children: [
               SizedBox(width: 16, height: 16, child: Checkbox(
-                value: vm.liveKiteOrders,
-                onChanged: (v) => vm.updateLiveKiteOrders(v ?? false),
-                activeColor: Colors.orange,
+                value: !vm.liveKiteOrders,
+                onChanged: (v) => vm.updateLiveKiteOrders(!(v ?? false)),
+                activeColor: Colors.white54,
                 side: const BorderSide(color: Colors.white38),
               )),
               const SizedBox(width: 4),

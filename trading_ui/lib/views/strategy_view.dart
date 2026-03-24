@@ -347,7 +347,7 @@ class _StrategyViewState extends State<StrategyView> {
               scrollDirection: Axis.horizontal,
               controller: _hScrollCtrl,
               child: SizedBox(
-                width: 1795,
+                width: 1805,
               child: Column(
                 children: [
                   _tableRow(cells: cols, header: true),
@@ -571,7 +571,7 @@ class _StrategyViewState extends State<StrategyView> {
               _cell(cells[4], 150,  header: header),   // OI Activity
               _cell(cells[5], 120,  header: header),   // Zone
               _cell(cells[6], 80,   header: header),   // Signal
-              _cell(cells[7], 90,   header: header),   // PA
+              _cell(cells[7], 100,  header: header),   // PA
               _cell(cells[8], 170,  header: header),   // L.Signal
               _cell(cells[9], 120,  header: header),   // Fib
               _cell(cells[10], 110, header: header),   // EMA Val
@@ -620,7 +620,7 @@ class _StrategyViewState extends State<StrategyView> {
             _bdCell(c.oiSignal,                  150, c.scoreBd, 'oi', color: oiColor, bold: !c.oiSignal.contains('—')),
             _bdZoneCell(c.zone,                  120, c.scoreBd),
             _bdSignalCell(c.signal, sigColor,     80, c.scoreBd),
-            _paCell(c.paSignal, 90),
+            _paCell(c.paSignal, 100),
             _bdCell(c.levelSignal,               170, c.scoreBd, 'lvl_sig', color: lsColor, bold: c.levelSignal.isNotEmpty),
             _fibCell(c.fibSignal, 120),
             _emaValCell(c.ema1Val, c.ema2Val, 110),
@@ -805,23 +805,20 @@ class _StrategyViewState extends State<StrategyView> {
     if (signal.isEmpty) return SizedBox(width: w, child: const Text('—', style: TextStyle(color: Colors.white38, fontSize: 11)));
     final Color color;
     final bool bold;
-    if (signal.contains('BOS Buy') || signal.contains('Rev Buy')) {
+    if (signal.contains('Buy')) {
       color = const Color(0xFF00C897);
       bold = true;
-    } else if (signal.contains('BOS Sell') || signal.contains('Rev Sell')) {
+    } else if (signal.contains('Sell')) {
       color = const Color(0xFFFF5252);
       bold = true;
-    } else if (signal.contains('Cont Buy')) {
-      color = const Color(0xFF81C784);
+    } else if (signal.startsWith('High')) {
+      color = const Color(0xFFFF5252);
       bold = true;
-    } else if (signal.contains('Cont Sell')) {
-      color = const Color(0xFFEF9A9A);
+    } else if (signal.startsWith('Low')) {
+      color = const Color(0xFF00C897);
       bold = true;
-    } else if (signal.contains('PB Buy')) {
-      color = const Color(0xFF81C784);
-      bold = false;
-    } else if (signal.contains('PB Sell')) {
-      color = const Color(0xFFEF9A9A);
+    } else if (signal == 'Inside') {
+      color = Colors.white38;
       bold = false;
     } else {
       color = Colors.white54;

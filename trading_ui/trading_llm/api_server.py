@@ -1602,122 +1602,75 @@ def _compute_rsi(closes: list, period: int = 14) -> float:
 def _pa_initial_state() -> dict:
     """Initial state for price action tracking."""
     return {
-        "trend": "",          # "up" or "down" or ""
-        "swing_high": 0.0,    # current swing high
-        "swing_low": 0.0,     # current swing low
+        "phase": "",          # "ascending" or "descending" or ""
         "prev_high": 0.0,
         "prev_low": 0.0,
-        "prev_close": 0.0,
-        "hh_count": 0,        # consecutive higher-high candles
-        "ll_count": 0,        # consecutive lower-low candles
+        "swing_high": 0.0,   # confirmed swing high price
+        "swing_low": 0.0,    # confirmed swing low price
     }
 
 
 def _price_action_signal(candle: dict, pa_state: dict) -> str:
-    """Dynamic OHLC swing structure — no fixed lookback window.
+    """Track candle-by-candle highs/lows to detect swing High/Low and Buy/Sell phases.
 
-    Compares each candle with the running swing high/low and determines:
-      HH (Higher High) + HL (Higher Low) → uptrend
-      LL (Lower Low) + LH (Lower High)  → downtrend
-
-    Signals:
-      Cont Buy ↑  — HH in established uptrend (continuation)
-      Cont Sell ↓ — LL in established downtrend (continuation)
-      Rev Buy ↑   — low tested swing low but close held above (buyers defend)
-      Rev Sell ↓  — high tested swing high but close held below (sellers defend)
-      BOS Buy ↑   — break of structure: HH in downtrend (trend reversal)
-      BOS Sell ↓  — break of structure: LL in uptrend (trend reversal)
-      PB Buy      — pullback in uptrend (lower close but holding above swing low)
-      PB Sell     — pullback in downtrend (higher close but holding below swing high)
+    Logic:
+      Ascending (making new highs): each candle high > prev high → Buy ↑
+      Swing High confirmed: candle high fails to exceed prev high → High {price}
+      Descending (making new lows): each candle low < prev low → Sell ↓
+      Swing Low confirmed: candle low fails to go below prev low → Low {price}
+      Inside bar: neither new high nor new low → Inside
     """
     h  = candle.get("high", 0.0)
     l  = candle.get("low", 0.0)
-    cl = candle.get("close", 0.0)
-    if cl <= 0:
+    if h <= 0:
         return ""
 
-    prev_h  = pa_state["prev_high"]
-    prev_l  = pa_state["prev_low"]
-    prev_cl = pa_state["prev_close"]
-    sw_h    = pa_state["swing_high"]
-    sw_l    = pa_state["swing_low"]
-    trend   = pa_state["trend"]
+    prev_h = pa_state["prev_high"]
+    prev_l = pa_state["prev_low"]
+    phase  = pa_state["phase"]
 
-    # First candle — just seed state
+    # First candle — seed state
     if prev_h <= 0:
-        pa_state["prev_high"]  = h
-        pa_state["prev_low"]   = l
-        pa_state["prev_close"] = cl
-        pa_state["swing_high"] = h
-        pa_state["swing_low"]  = l
+        pa_state["prev_high"] = h
+        pa_state["prev_low"]  = l
         return ""
 
-    # Determine candle structure vs previous candle
-    is_hh = h > prev_h   # higher high
-    is_hl = l > prev_l   # higher low
-    is_ll = l < prev_l   # lower low
-    is_lh = h < prev_h   # lower high
+    new_high = h > prev_h   # this candle made a higher high
+    new_low  = l < prev_l   # this candle made a lower low
 
     signal = ""
 
-    # ── Reversal: wick tests swing level but close holds ──
-    if sw_l > 0 and l <= sw_l and cl > sw_l:
-        signal = "\U0001f7e2 Rev Buy \u2191"
-        pa_state["swing_low"] = l
-        pa_state["ll_count"] = 0
-        pa_state["hh_count"] = 1
-        pa_state["trend"] = "up"
-    elif sw_h > 0 and h >= sw_h and cl < sw_h:
-        signal = "\U0001f534 Rev Sell \u2193"
-        pa_state["swing_high"] = h
-        pa_state["hh_count"] = 0
-        pa_state["ll_count"] = 1
-        pa_state["trend"] = "down"
+    if new_high and new_low:
+        # Outside bar — both new high and new low; follow close direction
+        if candle.get("close", 0) >= candle.get("open", 0):
+            signal = "\U0001f7e2 Buy \u2191"
+            pa_state["phase"] = "ascending"
+        else:
+            signal = "\U0001f534 Sell \u2193"
+            pa_state["phase"] = "descending"
+    elif new_high and not new_low:
+        if phase == "descending":
+            # Was descending, now first higher high → swing low confirmed
+            signal = "Low %.0f" % prev_l
+            pa_state["swing_low"] = prev_l
+        else:
+            signal = "\U0001f7e2 Buy \u2191"
+        pa_state["phase"] = "ascending"
+    elif new_low and not new_high:
+        if phase == "ascending":
+            # Was ascending, now first lower low → swing high confirmed
+            signal = "High %.0f" % prev_h
+            pa_state["swing_high"] = prev_h
+        else:
+            signal = "\U0001f534 Sell \u2193"
+        pa_state["phase"] = "descending"
+    else:
+        # Neither new high nor new low → inside bar
+        signal = "Inside"
 
-    # ── Break of Structure (BOS): trend flips ──
-    elif is_hh and trend == "down":
-        signal = "\U0001f7e2 BOS Buy \u2191"
-        pa_state["swing_high"] = h
-        pa_state["hh_count"] = 1
-        pa_state["ll_count"] = 0
-        pa_state["trend"] = "up"
-    elif is_ll and trend == "up":
-        signal = "\U0001f534 BOS Sell \u2193"
-        pa_state["swing_low"] = l
-        pa_state["ll_count"] = 1
-        pa_state["hh_count"] = 0
-        pa_state["trend"] = "down"
-
-    # ── Continuation: HH in uptrend, LL in downtrend ──
-    elif is_hh and (trend == "up" or trend == ""):
-        pa_state["swing_high"] = h
-        pa_state["hh_count"] += 1
-        pa_state["ll_count"] = 0
-        pa_state["trend"] = "up"
-        signal = "\U0001f7e2 Cont Buy \u2191" if pa_state["hh_count"] >= 2 else ""
-    elif is_ll and (trend == "down" or trend == ""):
-        pa_state["swing_low"] = l
-        pa_state["ll_count"] += 1
-        pa_state["hh_count"] = 0
-        pa_state["trend"] = "down"
-        signal = "\U0001f534 Cont Sell \u2193" if pa_state["ll_count"] >= 2 else ""
-
-    # ── Pullback: counter-move that holds within structure ──
-    elif trend == "up" and cl < prev_cl and l > sw_l:
-        signal = "PB Buy"
-    elif trend == "down" and cl > prev_cl and h < sw_h:
-        signal = "PB Sell"
-
-    # ── Update swing levels on HL / LH ──
-    if is_hl and l > sw_l:
-        pa_state["swing_low"] = l   # rising floor
-    if is_lh and h < sw_h:
-        pa_state["swing_high"] = h  # falling ceiling
-
-    # Always update prev candle
-    pa_state["prev_high"]  = h
-    pa_state["prev_low"]   = l
-    pa_state["prev_close"] = cl
+    # Update prev candle
+    pa_state["prev_high"] = h
+    pa_state["prev_low"]  = l
 
     return signal
 

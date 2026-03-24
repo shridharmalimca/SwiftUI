@@ -701,6 +701,101 @@ def close_trade(trade_id: int, body: CloseTradeRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+# ── Live Order Endpoints (auto-trade with Kite) ─────────────────────────────
+
+class PlaceLiveRequest(BaseModel):
+    symbol: str           # tradingsymbol e.g. NIFTY2530523500CE
+    transaction_type: str = "SELL"  # SELL or BUY (hedge)
+    qty: int = 75
+    sl_price: float = 0   # SL-M trigger price (0 = no SL order)
+
+class ExitLiveRequest(BaseModel):
+    symbol: str
+    qty: int = 75
+    sl_order_id: str = ""  # SL-M order ID to cancel before exit
+    exit_reason: str = "MANUAL"
+
+
+@app.post("/trade/place-live")
+def place_live_order(body: PlaceLiveRequest):
+    """Place a market order on Kite + optional SL-M order. Returns order IDs."""
+    _require_auth()
+    try:
+        kite = _kite()
+        # Place market order
+        order_id = kite.place_order(
+            variety="regular",
+            exchange="NFO",
+            tradingsymbol=body.symbol,
+            transaction_type=body.transaction_type,
+            quantity=body.qty,
+            product="MIS",
+            order_type="MARKET",
+        )
+
+        sl_order_id = ""
+        if body.sl_price > 0 and body.transaction_type == "SELL":
+            # Place SL-M buy order (stop-loss for a short position)
+            sl_order_id = str(kite.place_order(
+                variety="regular",
+                exchange="NFO",
+                tradingsymbol=body.symbol,
+                transaction_type="BUY",
+                quantity=body.qty,
+                product="MIS",
+                order_type="SL-M",
+                trigger_price=round(body.sl_price, 1),
+            ))
+
+        return {
+            "order_id": str(order_id),
+            "sl_order_id": sl_order_id,
+            "symbol": body.symbol,
+            "transaction_type": body.transaction_type,
+            "qty": body.qty,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/trade/exit-live")
+def exit_live_order(body: ExitLiveRequest):
+    """Cancel SL-M order + place market exit order."""
+    _require_auth()
+    try:
+        kite = _kite()
+
+        # Cancel pending SL-M order if exists
+        cancelled = False
+        if body.sl_order_id:
+            try:
+                kite.cancel_order(variety="regular",
+                                  order_id=body.sl_order_id)
+                cancelled = True
+            except Exception:
+                pass  # SL may already be triggered/cancelled
+
+        # Place market BUY to close the short
+        exit_order_id = kite.place_order(
+            variety="regular",
+            exchange="NFO",
+            tradingsymbol=body.symbol,
+            transaction_type="BUY",
+            quantity=body.qty,
+            product="MIS",
+            order_type="MARKET",
+        )
+
+        return {
+            "exit_order_id": str(exit_order_id),
+            "sl_cancelled": cancelled,
+            "symbol": body.symbol,
+            "exit_reason": body.exit_reason,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.get("/trade/positions")
 def get_positions(status: str = ""):
     """Return positions. ?status=OPEN or ?status=CLOSED or all."""

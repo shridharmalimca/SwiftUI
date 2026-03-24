@@ -50,6 +50,7 @@ class StrategyViewModel extends ChangeNotifier {
   int    _liveLotSize   = 1;
   int    _liveMinScore  = 50;
   bool   _liveCloseOnOpp = false;
+  bool   _liveKiteOrders = false;  // Paper (false) vs Live Kite (true)
   // Rule: candle index after which new entries are blocked (cooldown after SL)
   int    _slCooldownUntil = -1;
 
@@ -99,6 +100,7 @@ class StrategyViewModel extends ChangeNotifier {
   double get stepMargin       => _stepMargin;
   int    get stepOtmLevel     => _stepOtmLevel;
   int    get liveLotSize      => _liveLotSize;
+  bool   get liveKiteOrders   => _liveKiteOrders;
   bool   get sessionExporting  => _sessionExporting;
 
   // ── Live config hot-update (no restart needed) ─────────────────────────
@@ -106,6 +108,7 @@ class StrategyViewModel extends ChangeNotifier {
   void updateLiveTpPct(double v)      { _liveTpPct = v;         notifyListeners(); }
   void updateLiveSlPct(double v)      { _liveSlPct = v;         notifyListeners(); }
   void updateLiveCloseOnOpp(bool v)   { _liveCloseOnOpp = v;    notifyListeners(); }
+  void updateLiveKiteOrders(bool v)   { _liveKiteOrders = v;    notifyListeners(); }
   String get lastExportPath    => _lastExportPath;
 
   // Win rate stats (computed from trades)
@@ -363,6 +366,7 @@ class StrategyViewModel extends ChangeNotifier {
           t['status'] = 'CLOSED';
           t['exit_time'] = candle.time;
           t['exit_reason'] = isFlip ? 'S/R FLIP' : 'OPP SIGNAL';
+          if (_liveKiteOrders) _exitLiveKiteOrder(t, t['exit_reason']);
         }
       }
     }
@@ -415,7 +419,10 @@ class StrategyViewModel extends ChangeNotifier {
       'exit_reason': null,
       'action': 'SELL $strike $wantType (${isContinue ? "Continue" : "Fresh"})',
       'margin': 0.0,
+      'order_id': '',
+      'sl_order_id': '',
     });
+    final sellTrade = _stepTrades.last;
     _statusMsg = 'Fib ${isContinue ? "Continue" : "Signal"}: SELL $strike $wantType @ ₹${entryPrice.toStringAsFixed(1)}';
 
     // Fetch margin for the SELL trade
@@ -425,6 +432,11 @@ class StrategyViewModel extends ChangeNotifier {
     final sellQty = _liveLots * _liveLotSize;
     if (sellSym.isNotEmpty) {
       _fetchMargin(sellSym, sellQty, entryPrice);
+    }
+
+    // Send SELL + SL-M to Kite if live mode
+    if (_liveKiteOrders && sellSym.isNotEmpty) {
+      _placeLiveKiteOrder(sellTrade, sellSym, sellQty);
     }
 
     // Place hedge BUY trade (far OTM for margin benefit, no TP/SL)
@@ -462,12 +474,83 @@ class StrategyViewModel extends ChangeNotifier {
           'action': 'BUY $hedgeStrike $wantType (HEDGE)',
           'margin': 0.0,
           'is_hedge': true,
+          'order_id': '',
+          'sl_order_id': '',
         });
         _statusMsg += ' + HEDGE BUY $hedgeStrike @ ₹${hedgeLtp.toStringAsFixed(1)}';
+        // Send hedge BUY to Kite if live mode
+        if (_liveKiteOrders && hedgeSym.isNotEmpty) {
+          _placeHedgeKiteOrder(_stepTrades.last, hedgeSym, _liveLots * _liveLotSize);
+        }
       }
     }
 
     _saveTrades();
+  }
+
+  // ── Kite Live Order Helpers ─────────────────────────────────────────────
+
+  Future<void> _placeLiveKiteOrder(Map<String, dynamic> trade, String symbol, int qty) async {
+    try {
+      final slPrice = (trade['sl_price'] as num?)?.toDouble() ?? 0;
+      debugPrint('[KITE] Placing SELL $symbol qty=$qty sl=$slPrice');
+      final resp = await _api.placeLiveOrder(
+        symbol: symbol,
+        transactionType: 'SELL',
+        qty: qty,
+        slPrice: slPrice,
+      );
+      trade['order_id'] = resp['order_id'] ?? '';
+      trade['sl_order_id'] = resp['sl_order_id'] ?? '';
+      debugPrint('[KITE] SELL placed: order=${trade['order_id']} sl_order=${trade['sl_order_id']}');
+      _statusMsg += ' [KITE OK]';
+      notifyListeners();
+    } catch (e) {
+      debugPrint('[KITE] SELL failed: $e');
+      _statusMsg += ' [KITE FAIL: $e]';
+      notifyListeners();
+    }
+  }
+
+  Future<void> _placeHedgeKiteOrder(Map<String, dynamic> trade, String symbol, int qty) async {
+    try {
+      debugPrint('[KITE] Placing BUY hedge $symbol qty=$qty');
+      final resp = await _api.placeLiveOrder(
+        symbol: symbol,
+        transactionType: 'BUY',
+        qty: qty,
+      );
+      trade['order_id'] = resp['order_id'] ?? '';
+      debugPrint('[KITE] HEDGE placed: order=${trade['order_id']}');
+    } catch (e) {
+      debugPrint('[KITE] HEDGE failed: $e');
+      _statusMsg += ' [HEDGE FAIL: $e]';
+      notifyListeners();
+    }
+  }
+
+  Future<void> _exitLiveKiteOrder(Map<String, dynamic> trade, String exitReason) async {
+    final symbol = trade['symbol'] as String? ?? '';
+    final qty = (trade['qty'] as num?)?.toInt() ?? 0;
+    final slOrderId = trade['sl_order_id'] as String? ?? '';
+    if (symbol.isEmpty || qty <= 0) return;
+    try {
+      debugPrint('[KITE] Exiting $symbol qty=$qty sl_order=$slOrderId reason=$exitReason');
+      final resp = await _api.exitLiveOrder(
+        symbol: symbol,
+        qty: qty,
+        slOrderId: slOrderId,
+        exitReason: exitReason,
+      );
+      trade['sl_order_id'] = '';  // Cleared after cancel
+      debugPrint('[KITE] EXIT done: ${resp['exit_order_id']} sl_cancelled=${resp['sl_cancelled']}');
+      _statusMsg = 'KITE EXIT: $symbol ($exitReason)';
+      notifyListeners();
+    } catch (e) {
+      debugPrint('[KITE] EXIT failed: $e');
+      _statusMsg = 'KITE EXIT FAIL: $e';
+      notifyListeners();
+    }
   }
 
   /// Update P&L for open live trades using real option prices
@@ -524,10 +607,12 @@ class StrategyViewModel extends ChangeNotifier {
           t['status'] = 'CLOSED';
           t['exit_price'] = curPrice;
           t['exit_reason'] = 'TP HIT +${pnlPct.toStringAsFixed(1)}%';
+          if (_liveKiteOrders) _exitLiveKiteOrder(t, t['exit_reason']);
         } else if (curPrice >= slPrice) {
           t['status'] = 'CLOSED';
           t['exit_price'] = curPrice;
           t['exit_reason'] = '${t['sl_trailing'] == true ? 'TRAIL SL' : 'SL HIT'} ${pnlPct.toStringAsFixed(1)}%';
+          if (_liveKiteOrders) _exitLiveKiteOrder(t, t['exit_reason']);
         }
       }
     }

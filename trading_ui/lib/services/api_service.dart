@@ -147,6 +147,44 @@ class ApiService {
     return _parse(r);
   }
 
+  // ── Live Kite order methods ──────────────────────────────────────────────
+
+  Future<Map<String, dynamic>> placeLiveOrder({
+    required String symbol,
+    String transactionType = 'SELL',
+    required int qty,
+    double slPrice = 0,
+  }) async {
+    final r = await http.post(Uri.parse('$_base/trade/place-live'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'symbol': symbol,
+          'transaction_type': transactionType,
+          'qty': qty,
+          'sl_price': slPrice,
+        }))
+        .timeout(_defaultTimeout);
+    return _parse(r);
+  }
+
+  Future<Map<String, dynamic>> exitLiveOrder({
+    required String symbol,
+    required int qty,
+    String slOrderId = '',
+    String exitReason = 'MANUAL',
+  }) async {
+    final r = await http.post(Uri.parse('$_base/trade/exit-live'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'symbol': symbol,
+          'qty': qty,
+          'sl_order_id': slOrderId,
+          'exit_reason': exitReason,
+        }))
+        .timeout(_defaultTimeout);
+    return _parse(r);
+  }
+
   Future<Map<String, dynamic>> getPositions({String status = ''}) async {
     var url = '$_base/trade/positions';
     if (status.isNotEmpty) url += '?status=$status';

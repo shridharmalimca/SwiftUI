@@ -1092,6 +1092,22 @@ class _StrategyViewState extends State<StrategyView> {
               const Text('Close Opp', style: TextStyle(color: Colors.white54, fontSize: 10)),
             ]),
             const SizedBox(width: 10),
+            // Paper / Live Kite toggle
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              SizedBox(width: 16, height: 16, child: Checkbox(
+                value: vm.liveKiteOrders,
+                onChanged: (v) => vm.updateLiveKiteOrders(v ?? false),
+                activeColor: Colors.orange,
+                side: const BorderSide(color: Colors.white38),
+              )),
+              const SizedBox(width: 4),
+              Text(vm.liveKiteOrders ? 'LIVE KITE' : 'Paper',
+                style: TextStyle(
+                  color: vm.liveKiteOrders ? Colors.orange : Colors.white54,
+                  fontSize: 10,
+                  fontWeight: vm.liveKiteOrders ? FontWeight.bold : FontWeight.normal)),
+            ]),
+            const SizedBox(width: 10),
             // Dynamic info
             if (cfg != null)
               _tradeChip('Lot: ${cfg.lotSize}', Colors.white54),

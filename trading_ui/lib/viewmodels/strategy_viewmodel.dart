@@ -1079,6 +1079,7 @@ class StrategyViewModel extends ChangeNotifier {
     }
     t['status'] = 'CLOSED';
     t['exit_reason'] = 'MANUAL';
+    if (_liveKiteOrders) _exitLiveKiteOrder(t, 'MANUAL');
     // Recompute total P&L
     _stepTotalPnl = 0;
     for (final tr in _stepTrades) {

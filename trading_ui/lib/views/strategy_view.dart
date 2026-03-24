@@ -1492,6 +1492,7 @@ class _StrategyViewState extends State<StrategyView> {
                     DataColumn(label: Text('Margin')),
                     DataColumn(label: Text('P&L')),
                     DataColumn(label: Text('P&L ₹')),
+                    DataColumn(label: Text('Kite')),
                     DataColumn(label: Text('Status')),
                     DataColumn(label: Text('Exit')),
                   ],
@@ -1529,6 +1530,20 @@ class _StrategyViewState extends State<StrategyView> {
                       DataCell(Text(margin > 0 ? '₹${margin.toStringAsFixed(0)}' : '—', style: const TextStyle(color: Colors.amber, fontSize: 11))),
                       DataCell(Text('${pnl >= 0 ? "+" : ""}${pnl.toStringAsFixed(1)}%', style: TextStyle(color: pnlColor, fontSize: 11, fontWeight: FontWeight.w600))),
                       DataCell(Text('${pnlTotal >= 0 ? "+" : ""}₹${pnlTotal.toStringAsFixed(0)}', style: TextStyle(color: pnlColor, fontSize: 11, fontWeight: FontWeight.bold))),
+                      // Kite order status
+                      DataCell(() {
+                        final orderId = t['order_id'] as String? ?? '';
+                        final slOrderId = t['sl_order_id'] as String? ?? '';
+                        if (orderId.isNotEmpty) {
+                          return Row(mainAxisSize: MainAxisSize.min, children: [
+                            const Text('✓', style: TextStyle(color: Color(0xFF00C897), fontSize: 11)),
+                            if (slOrderId.isNotEmpty)
+                              const Text(' SL', style: TextStyle(color: Colors.orange, fontSize: 9)),
+                          ]);
+                        }
+                        return Text(vm.liveKiteOrders ? '—' : 'Paper',
+                          style: const TextStyle(color: Colors.white38, fontSize: 10));
+                      }()),
                       DataCell(isOpen
                         ? (isHedge
                             ? const Text('HEDGE', style: TextStyle(color: Colors.amber, fontSize: 10, fontWeight: FontWeight.bold))

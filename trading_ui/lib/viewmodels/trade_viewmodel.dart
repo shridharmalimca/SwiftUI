@@ -8,6 +8,11 @@ class TradeViewModel extends ChangeNotifier {
   final ApiService _api;
   final WebSocketService _ws;
 
+  // Throttle for position PnL updates (avoid per-tick rebuilds)
+  Timer? _posThrottleTimer;
+  bool _posDirty = false;
+  static const _posThrottleMs = 500;
+
   // Config state
   OptionsConfig? _config;
   String _selectedIndex = 'NIFTY';
@@ -78,7 +83,12 @@ class TradeViewModel extends ChangeNotifier {
           break;
         }
       }
-      notifyListeners();
+      // Throttle PnL updates to avoid per-tick rebuilds during resize
+      _posDirty = true;
+      _posThrottleTimer ??= Timer(
+        const Duration(milliseconds: _posThrottleMs),
+        _flushPosUpdate,
+      );
     });
     _posClosedSub = _ws.posClosedStream.listen((msg) {
       final pos = msg['position'] as Map<String, dynamic>?;
@@ -276,10 +286,19 @@ class TradeViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _flushPosUpdate() {
+    _posThrottleTimer = null;
+    if (_posDirty) {
+      _posDirty = false;
+      notifyListeners();
+    }
+  }
+
   @override
   void dispose() {
     _posSub?.cancel();
     _posClosedSub?.cancel();
+    _posThrottleTimer?.cancel();
     super.dispose();
   }
 }

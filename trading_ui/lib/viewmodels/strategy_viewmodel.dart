@@ -67,8 +67,11 @@ class StrategyViewModel extends ChangeNotifier {
   bool get paused => _paused;
   void setPaused(bool v) {
     _paused = v;
-    // When resuming, flush any pending LTP update immediately
-    if (!v && _ltpDirty) _flushLtpUpdate();
+    // When resuming, flush pending updates
+    if (!v) {
+      if (_ltpDirty) _flushLtpUpdate();
+      notifyListeners(); // Catch any candle/level changes missed while paused
+    }
   }
 
   // Getters
@@ -292,7 +295,7 @@ class StrategyViewModel extends ChangeNotifier {
       if (_liveActive && _levels != null) {
         _onLiveCandleClose(candle);
       }
-      notifyListeners();
+      if (!_paused) notifyListeners();
     });
 
     _ltpSub = _ws.ltpStream.listen((data) {

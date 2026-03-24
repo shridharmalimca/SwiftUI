@@ -39,7 +39,13 @@ class _StrategyViewState extends State<StrategyView> {
   @override
   Widget build(BuildContext context) {
     final vm = context.watch<StrategyViewModel>();
-    final tvm = context.watch<TradeViewModel>();
+    // Select only layout-affecting fields from TradeViewModel to avoid
+    // full rebuilds on every PnL tick
+    final tvmHasPos = context.select<TradeViewModel, bool>((t) => t.positions.isNotEmpty);
+    final tvmError = context.select<TradeViewModel, String>((t) => t.error);
+    final tvmMessage = context.select<TradeViewModel, String>((t) => t.message);
+    final tvmPlacing = context.select<TradeViewModel, bool>((t) => t.placingTrade);
+    final tvm = context.read<TradeViewModel>();
 
     return Scaffold(
       backgroundColor: const Color(0xFF1A1A2E),
@@ -50,8 +56,10 @@ class _StrategyViewState extends State<StrategyView> {
           // 2. Positions card (collapsible) or step trades
           if (vm.stepTrades.isNotEmpty)
             _buildStepTradesCard(vm)
-          else if (tvm.positions.isNotEmpty)
-            _buildPositionsCard(tvm),
+          else if (tvmHasPos)
+            Consumer<TradeViewModel>(
+              builder: (_, t, __) => _buildPositionsCard(t),
+            ),
           // 3. Stepper controls
           if (vm.stepperActive)
             _buildStepperBar(vm, tvm),
@@ -61,9 +69,9 @@ class _StrategyViewState extends State<StrategyView> {
           _buildLevelsRow(vm),
           Expanded(child: _buildCandleTable(vm)),
           // Trade messages
-          if (tvm.error.isNotEmpty) _buildTradeMsg(tvm.error, true),
-          if (tvm.message.isNotEmpty) _buildTradeMsg(tvm.message, false),
-          if (tvm.placingTrade)
+          if (tvmError.isNotEmpty) _buildTradeMsg(tvmError, true),
+          if (tvmMessage.isNotEmpty) _buildTradeMsg(tvmMessage, false),
+          if (tvmPlacing)
             const LinearProgressIndicator(
                 color: Color(0xFF387ADF),
                 backgroundColor: Color(0xFF2A2A3E)),

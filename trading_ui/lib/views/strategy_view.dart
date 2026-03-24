@@ -52,7 +52,9 @@ class _StrategyViewState extends State<StrategyView> {
       body: Column(
         children: [
           // 1. Trade config card (horizontal)
-          _buildTradeConfigCard(tvm),
+          Consumer<TradeViewModel>(
+            builder: (_, tvm, __) => _buildTradeConfigCard(tvm),
+          ),
           // 2. Positions card (collapsible) or step trades
           if (vm.stepTrades.isNotEmpty)
             _buildStepTradesCard(vm)
